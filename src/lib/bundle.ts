@@ -7,6 +7,7 @@ import type {
   TrackRecord,
   TranscriptMode,
 } from '../types';
+import { normalizeAudioMimeType } from './audio';
 import { SCRIBING_BUNDLE_EXTENSION } from './constants';
 import { sanitizeFileName, triggerBlobDownload } from './exporters';
 import { listLibrarySummaries, saveTrackToLibrary } from './storage';
@@ -372,7 +373,10 @@ export async function parseScribingBundle(file: File): Promise<ParsedScribingBun
       );
     }
 
-    const mimeType = entry.blobType || entry.metadata.mimeType || 'application/octet-stream';
+    const mimeType = normalizeAudioMimeType(
+      entry.metadata.format,
+      entry.blobType || entry.metadata.mimeType,
+    );
     const blob = file.slice(offset, sliceEnd, mimeType);
     offset = sliceEnd;
     totalAudioBytes += entry.blobSize;
@@ -383,7 +387,10 @@ export async function parseScribingBundle(file: File): Promise<ParsedScribingBun
       title: entry.title,
       fileName: entry.fileName,
       blob,
-      metadata: entry.metadata,
+      metadata: {
+        ...entry.metadata,
+        mimeType,
+      },
       peaks: entry.peaks,
       lines: entry.lines,
       rawText: entry.rawText,
@@ -455,17 +462,41 @@ export async function importScribingBundle(
     let record: TrackRecord;
     let isReplacement = false;
 
-    if (duplicateInBundle || (matchesExisting && conflictMode === 'keep-both')) {
-      record = {
+    try {
+      // Materialize each sliced File range into a standalone Blob so iOS WebKit
+      // IndexedDB does not retain lazy backing-file slice pointers.
+      const mimeType = normalizeAudioMimeType(
+        src.metadata.format,
+        src.blob.type || src.metadata.mimeType,
+      );
+      const standaloneBlob = new Blob([await src.blob.arrayBuffer()], { type: mimeType });
+      const normalizedSrc: TrackRecord = {
         ...src,
-        id: createCopyTrackId(i),
-        updatedAt: Date.now(),
+        blob: standaloneBlob,
+        metadata: { ...src.metadata, mimeType },
       };
-    } else if (matchesExisting && conflictMode === 'replace') {
-      record = src;
-      isReplacement = true;
-    } else {
-      record = src;
+
+      if (duplicateInBundle || (matchesExisting && conflictMode === 'keep-both')) {
+        record = {
+          ...normalizedSrc,
+          id: createCopyTrackId(i),
+          updatedAt: Date.now(),
+        };
+      } else if (matchesExisting && conflictMode === 'replace') {
+        record = normalizedSrc;
+        isReplacement = true;
+      } else {
+        record = normalizedSrc;
+      }
+    } catch (err) {
+      failed += 1;
+      if (!firstError) {
+        firstError =
+          err instanceof Error
+            ? err.message
+            : `Could not read audio data for "${src.title}".`;
+      }
+      continue;
     }
 
     const res = await saveTrackToLibrary(record);

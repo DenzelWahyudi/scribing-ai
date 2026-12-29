@@ -13,6 +13,19 @@ import {
 } from './constants';
 import type { AudioFormat, AudioMetadata } from '../types';
 
+const CANONICAL_MIME_BY_FORMAT: Record<AudioFormat, string> = {
+  FLAC: 'audio/flac',
+  MP3: 'audio/mpeg',
+  WAV: 'audio/wav',
+  M4A: 'audio/mp4',
+};
+
+export function normalizeAudioMimeType(format: AudioFormat, mimeType?: string): string {
+  const normalized = mimeType?.split(';', 1)[0].trim().toLowerCase() ?? '';
+  if (normalized === 'audio/aac') return 'audio/aac';
+  return CANONICAL_MIME_BY_FORMAT[format];
+}
+
 export function getFileExtension(fileName: string): string {
   const parts = fileName.toLowerCase().split('.');
   return parts.length > 1 ? parts.pop() ?? '' : '';
@@ -197,7 +210,7 @@ export async function inspectAudioMetadata(file: File, format: AudioFormat): Pro
 
   return {
     format,
-    mimeType: file.type || `audio/${format.toLowerCase()}`,
+    mimeType: normalizeAudioMimeType(format, file.type),
     fileSize: file.size,
     duration,
     sampleRate: parsed.sampleRate,

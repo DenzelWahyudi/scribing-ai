@@ -232,27 +232,29 @@ export function LibraryView({
                   />
                 </label>
 
-                <button
-                  type="button"
-                  className="library-track-btn"
-                  onClick={() => onOpenTrack(track.id)}
-                >
-                  <span className="library-track-name">
-                    {track.title}{' '}
-                    {isCurrent && (
-                      <span
-                        className="chip chip-accent"
-                        style={{ marginLeft: 6, verticalAlign: 'middle' }}
-                      >
-                        Loaded
-                      </span>
-                    )}
-                  </span>
-                  <span className="library-track-file">
-                    {track.lineCount} lines · {getLanguageLabel(track.language)} ·{' '}
-                    {formatBytes(track.metadata.fileSize)}
-                  </span>
-                </button>
+                <div className="library-track-cell">
+                  <button
+                    type="button"
+                    className="library-track-btn"
+                    onClick={() => onOpenTrack(track.id)}
+                  >
+                    <span className="library-track-name">
+                      {track.title}{' '}
+                      {isCurrent && (
+                        <span
+                          className="chip chip-accent"
+                          style={{ marginLeft: 6, verticalAlign: 'middle' }}
+                        >
+                          Loaded
+                        </span>
+                      )}
+                    </span>
+                    <span className="library-track-file">
+                      {track.lineCount} lines · {getLanguageLabel(track.language)} ·{' '}
+                      {formatBytes(track.metadata.fileSize)}
+                    </span>
+                  </button>
+                </div>
 
                 <span className="library-cell">
                   <span className="chip">{track.metadata.format}</span>

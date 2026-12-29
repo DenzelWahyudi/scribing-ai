@@ -24,6 +24,7 @@ interface StudioViewProps {
   track: TrackRecord;
   transcription: TranscriptionState;
   storageNotice: string | null;
+  playbackError: string | null;
   highlightMode: HighlightMode;
   currentTime: number;
   duration: number;
@@ -62,6 +63,7 @@ export function StudioView({
   track,
   transcription,
   storageNotice,
+  playbackError,
   highlightMode,
   currentTime,
   duration,
@@ -466,6 +468,15 @@ export function StudioView({
       {transcription.phase === 'cancelled' && (
         <div className="notice-bar">
           <span>Transcription cancelled. Partial segments captured so far remain visible below.</span>
+        </div>
+      )}
+
+      {playbackError && (
+        <div className="notice-bar error" role="alert">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={14} />
+            Playback failed: {playbackError}
+          </span>
         </div>
       )}
 

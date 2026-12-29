@@ -37,7 +37,7 @@ No backend server or audio uploads are required.
 2. **Manifest (UTF-8 JSON)**: `app`, `formatVersion`, `scope` (`track` | `library`), `exportedAt`, and per-track metadata, waveform peaks, line/word timestamps, transcript settings, and audio payload size/MIME type.
 3. **Audio payloads**: Raw source audio blobs concatenated sequentially in manifest order.
 
-Export uses lazy `Blob` composition and import uses `file.slice(...)` so large lossless files do not need to be copied into JS heap memory all at once.
+Export uses lazy `Blob` composition, and parsing uses `file.slice(...)` so the entire backup does not need to be copied into JS heap memory at once; during import, each track is materialized into a standalone `Blob` one at a time before saving to IndexedDB (with canonical MIME normalization) to avoid lazy file-slice pointers on iOS WebKit.
 
 ## Keyboard Shortcuts
 

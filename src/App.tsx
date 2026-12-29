@@ -13,6 +13,7 @@ import {
   canBrowserPlayAlac,
   decodeAudioForAnalysis,
   inspectAudioMetadata,
+  normalizeAudioMimeType,
   resolvePlayableAudioBlob,
   validateAudioFile,
 } from './lib/audio';
@@ -37,6 +38,7 @@ import {
 } from './lib/storage';
 import type {
   AppView,
+  AudioFormat,
   FileProgressItem,
   HighlightMode,
   ModelId,
@@ -47,6 +49,12 @@ import type {
   WorkerInMessage,
   WorkerOutMessage,
 } from './types';
+
+interface ActivePlayback {
+  id: number;
+  blob: Blob;
+  format: AudioFormat;
+}
 
 function createInitialTranscriptionState(): TranscriptionState {
   return {
@@ -99,7 +107,8 @@ export function App() {
   } | null>(null);
 
   const [activeTrack, setActiveTrack] = useState<TrackRecord | null>(null);
-  const [activeObjectUrl, setActiveObjectUrl] = useState<string | null>(null);
+  const [activePlayback, setActivePlayback] = useState<ActivePlayback | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [storageNotice, setStorageNotice] = useState<string | null>(null);
 
   const [libraryTracks, setLibraryTracks] = useState<TrackSummary[]>([]);
@@ -124,6 +133,7 @@ export function App() {
   const activeTrackRef = useRef<TrackRecord | null>(null);
   const jobStartedAtRef = useRef<number>(0);
   const loadSeqRef = useRef<number>(0);
+  const playbackSeqRef = useRef<number>(0);
 
   useEffect(() => {
     activeTrackRef.current = activeTrack;
@@ -153,14 +163,32 @@ export function App() {
     };
   }, []);
 
-  // Clean up object URL when swapping tracks or unmounting.
+  // Manage a clean object URL and HTMLAudioElement lifecycle per track so iOS Safari
+  // never reuses a stale media pipeline or reads from a prematurely revoked blob URL.
   useEffect(() => {
+    const el = audioRef.current;
+    if (!activePlayback || !el) return;
+
+    const mimeType = normalizeAudioMimeType(
+      activePlayback.format,
+      activePlayback.blob.type,
+    );
+    const playableBlob =
+      activePlayback.blob.type === mimeType
+        ? activePlayback.blob
+        : new Blob([activePlayback.blob], { type: mimeType });
+    const url = URL.createObjectURL(playableBlob);
+
+    el.src = url;
+    el.load();
+
     return () => {
-      if (activeObjectUrl) {
-        URL.revokeObjectURL(activeObjectUrl);
-      }
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+      URL.revokeObjectURL(url);
     };
-  }, [activeObjectUrl]);
+  }, [activePlayback]);
 
   // Instant WebGPU probe on main thread so the status chip doesn't wait for the worker bundle.
   useEffect(() => {
@@ -390,19 +418,19 @@ export function App() {
     if (!audio) return;
     audio.volume = isMuted ? 0 : volume;
     audio.muted = isMuted;
-  }, [volume, isMuted]);
+  }, [volume, isMuted, activePlayback]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.loop = isLooping;
-  }, [isLooping]);
+  }, [isLooping, activePlayback]);
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
     audio.playbackRate = playbackRate;
-  }, [playbackRate]);
+  }, [playbackRate, activePlayback]);
 
   const stopActiveJob = useCallback(() => {
     const worker = workerRef.current;
@@ -415,21 +443,33 @@ export function App() {
     }
   }, []);
 
-  const mountTrackBlob = useCallback((record: TrackRecord, playbackBlob?: Blob | null) => {
-    if (audioRef.current) {
-      audioRef.current.pause();
+  const mountPlaybackBlob = useCallback((blob: Blob | null, format: AudioFormat) => {
+    if (!blob) {
+      setActivePlayback(null);
+      return;
     }
-    const nextUrl = playbackBlob === null ? null : URL.createObjectURL(playbackBlob ?? record.blob);
-    setActiveObjectUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return nextUrl;
-    });
-    setActiveTrack(record);
-    setCurrentTime(0);
-    setDuration(record.metadata.duration || 0);
-    setIsPlaying(false);
-    setStorageNotice(null);
+    playbackSeqRef.current += 1;
+    setActivePlayback({ id: playbackSeqRef.current, blob, format });
   }, []);
+
+  const mountTrackBlob = useCallback(
+    (record: TrackRecord, playbackBlob?: Blob | null) => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+      const nextBlob = playbackBlob === null ? null : (playbackBlob ?? record.blob);
+      const nextFormat =
+        playbackBlob && playbackBlob !== record.blob ? 'WAV' : record.metadata.format;
+      mountPlaybackBlob(nextBlob, nextFormat);
+      setActiveTrack(record);
+      setCurrentTime(0);
+      setDuration(record.metadata.duration || 0);
+      setIsPlaying(false);
+      setPlaybackError(null);
+      setStorageNotice(null);
+    },
+    [mountPlaybackBlob],
+  );
 
   const runTranscriptionForTrack = useCallback(
     async (
@@ -480,11 +520,9 @@ export function App() {
         if (activeJobIdRef.current !== jobId) return;
 
         if (options.mountPlayableUrl) {
-          const playableUrl = URL.createObjectURL(analysis.playableBlob ?? updatedTrack.blob);
-          setActiveObjectUrl((prev) => {
-            if (prev) URL.revokeObjectURL(prev);
-            return playableUrl;
-          });
+          const nextBlob = analysis.playableBlob ?? updatedTrack.blob;
+          const nextFormat = analysis.playableBlob ? 'WAV' : updatedTrack.metadata.format;
+          mountPlaybackBlob(nextBlob, nextFormat);
         }
 
         const enrichedTrack: TrackRecord = {
@@ -531,7 +569,7 @@ export function App() {
         }));
       }
     },
-    [stopActiveJob],
+    [mountPlaybackBlob, stopActiveJob],
   );
 
   const handleSelectFile = useCallback(async (file: File) => {
@@ -713,10 +751,10 @@ export function App() {
       setTranscriptMode(options.transcriptMode);
       void runTranscriptionForTrack(activeTrack, {
         ...options,
-        mountPlayableUrl: !activeObjectUrl,
+        mountPlayableUrl: !activePlayback,
       });
     },
-    [activeTrack, activeObjectUrl, runTranscriptionForTrack],
+    [activeTrack, activePlayback, runTranscriptionForTrack],
   );
 
   const handleOpenSavedTrack = useCallback(
@@ -733,11 +771,8 @@ export function App() {
         try {
           const playableBlob = await resolvePlayableAudioBlob(record.blob);
           if (loadSeqRef.current !== seq) return;
-          const nextUrl = URL.createObjectURL(playableBlob);
-          setActiveObjectUrl((prev) => {
-            if (prev) URL.revokeObjectURL(prev);
-            return nextUrl;
-          });
+          const nextFormat = playableBlob === record.blob ? record.metadata.format : 'WAV';
+          mountPlaybackBlob(playableBlob, nextFormat);
         } catch (err) {
           if (loadSeqRef.current !== seq) return;
           setTranscription((prev) => ({
@@ -756,7 +791,7 @@ export function App() {
       mountTrackBlob(record);
       setActiveView('studio');
     },
-    [mountTrackBlob, stopActiveJob],
+    [mountPlaybackBlob, mountTrackBlob, stopActiveJob],
   );
 
   const handleDeleteSavedTrack = useCallback(
@@ -780,10 +815,8 @@ export function App() {
     stopActiveJob();
     setIsPlaying(false);
     setActiveTrack(null);
-    setActiveObjectUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    setActivePlayback(null);
+    setPlaybackError(null);
     setStaged(null);
     setStagedImport(null);
     setUploadError(null);
@@ -797,13 +830,22 @@ export function App() {
   // Transport helpers
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !activeObjectUrl) return;
+    if (!audio || !activePlayback) return;
     if (audio.paused) {
-      void audio.play().catch(() => setIsPlaying(false));
+      setPlaybackError(null);
+      void audio.play().catch((err: unknown) => {
+        setIsPlaying(false);
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Audio playback could not start on this browser.';
+        setPlaybackError(message);
+      });
     } else {
       audio.pause();
     }
-  }, [activeObjectUrl]);
+  }, [activePlayback]);
 
   const seekTo = useCallback(
     (time: number) => {
@@ -922,6 +964,7 @@ export function App() {
             track={activeTrack}
             transcription={transcription}
             storageNotice={storageNotice}
+            playbackError={playbackError}
             highlightMode={highlightMode}
             currentTime={currentTime}
             duration={duration}
@@ -984,24 +1027,48 @@ export function App() {
       </div>
 
       {/* Untouched raw source audio playback element — zero re-encoding or compression */}
-      <audio
-        ref={audioRef}
-        src={activeObjectUrl ?? undefined}
-        preload="auto"
-        onLoadedMetadata={(e) => {
-          const el = e.currentTarget;
-          if (Number.isFinite(el.duration) && el.duration > 0) {
-            setDuration(el.duration);
-          }
-          el.volume = isMuted ? 0 : volume;
-          el.loop = isLooping;
-          el.playbackRate = playbackRate;
-        }}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
-        onEnded={() => setIsPlaying(false)}
-      />
+      {activePlayback && (
+        <audio
+          key={activePlayback.id}
+          ref={audioRef}
+          preload="auto"
+          onLoadedMetadata={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            const el = e.currentTarget;
+            if (Number.isFinite(el.duration) && el.duration > 0) {
+              setDuration(el.duration);
+            }
+            el.volume = isMuted ? 0 : volume;
+            el.loop = isLooping;
+            el.playbackRate = playbackRate;
+          }}
+          onTimeUpdate={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            setCurrentTime(e.currentTarget.currentTime);
+          }}
+          onPlay={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            setIsPlaying(true);
+            setPlaybackError(null);
+          }}
+          onPause={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            setIsPlaying(false);
+          }}
+          onEnded={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            setIsPlaying(false);
+          }}
+          onError={(e) => {
+            if (e.currentTarget !== audioRef.current) return;
+            if (!e.currentTarget.getAttribute('src')) return;
+            const mediaErr = e.currentTarget.error;
+            if (!mediaErr) return;
+            setIsPlaying(false);
+            setPlaybackError(mediaErr.message || 'Audio playback failed on this browser.');
+          }}
+        />
+      )}
     </div>
   );
 }
