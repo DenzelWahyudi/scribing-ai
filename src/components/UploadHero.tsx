@@ -2,11 +2,14 @@ import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Archive,
+  CheckCircle2,
   Music2,
   Play,
   Upload,
   X,
 } from 'lucide-react';
+import type { ImportConflictMode, ParsedScribingBundle } from '../lib/bundle';
 import {
   FORMAT_ACCEPT_ATTR,
   MODEL_ORDER,
@@ -27,8 +30,29 @@ export interface StagedUpload {
   metadata: AudioMetadata;
 }
 
+export interface StagedImport {
+  bundle: ParsedScribingBundle;
+  conflictIds: string[];
+}
+
+export interface ImportProgress {
+  current: number;
+  total: number;
+  title: string;
+}
+
+export interface ImportNotice {
+  type: 'success' | 'error';
+  message: string;
+  firstSavedTrackId?: string;
+}
+
 interface UploadHeroProps {
   staged: StagedUpload | null;
+  stagedImport: StagedImport | null;
+  importConflictMode: ImportConflictMode;
+  importProgress: ImportProgress | null;
+  importNotice: ImportNotice | null;
   uploadError: string | null;
   selectedModel: ModelId;
   selectedLanguage: string;
@@ -38,6 +62,10 @@ interface UploadHeroProps {
   recentTracks: TrackSummary[];
   onSelectFile: (file: File) => void;
   onClearStaged: () => void;
+  onClearStagedImport: () => void;
+  onChangeImportConflictMode: (mode: ImportConflictMode) => void;
+  onConfirmImport: () => void;
+  onDismissImportNotice: () => void;
   onChangeModel: (modelId: ModelId) => void;
   onChangeLanguage: (language: string) => void;
   onChangeTranscriptMode: (mode: TranscriptMode) => void;
@@ -46,8 +74,30 @@ interface UploadHeroProps {
   onOpenLibrary: () => void;
 }
 
+const CONFLICT_MODES: { id: ImportConflictMode; label: string; desc: string }[] = [
+  {
+    id: 'skip',
+    label: 'Skip duplicates',
+    desc: 'Keep your existing local tracks untouched and only add new ones.',
+  },
+  {
+    id: 'replace',
+    label: 'Replace existing',
+    desc: 'Overwrite matching local tracks with the imported backup versions.',
+  },
+  {
+    id: 'keep-both',
+    label: 'Keep both',
+    desc: 'Import conflicting tracks as separate copies with new IDs.',
+  },
+];
+
 export function UploadHero({
   staged,
+  stagedImport,
+  importConflictMode,
+  importProgress,
+  importNotice,
   uploadError,
   selectedModel,
   selectedLanguage,
@@ -57,6 +107,10 @@ export function UploadHero({
   recentTracks,
   onSelectFile,
   onClearStaged,
+  onClearStagedImport,
+  onChangeImportConflictMode,
+  onConfirmImport,
+  onDismissImportNotice,
   onChangeModel,
   onChangeLanguage,
   onChangeTranscriptMode,
@@ -82,11 +136,40 @@ export function UploadHero({
     onSelectFile(files[0]);
   };
 
+  const isImporting = importProgress !== null;
+  const conflictSet = new Set(stagedImport?.conflictIds ?? []);
+  const totalImportCount = stagedImport?.bundle.tracks.length ?? 0;
+  const conflictCount = stagedImport?.conflictIds.length ?? 0;
+  const newTrackCount = Math.max(0, totalImportCount - conflictCount);
+
+  const activeConflictDesc =
+    CONFLICT_MODES.find((m) => m.id === importConflictMode)?.desc ?? '';
+
+  const confirmImportLabel = (() => {
+    if (!stagedImport) return 'Import';
+    if (conflictCount === 0) {
+      return `Import ${totalImportCount} ${totalImportCount === 1 ? 'track' : 'tracks'}`;
+    }
+    if (importConflictMode === 'skip') {
+      if (newTrackCount === 0) return 'Skip all duplicates';
+      return `Import ${newTrackCount} new (skip ${conflictCount})`;
+    }
+    if (importConflictMode === 'replace') {
+      return `Import ${totalImportCount} (replace ${conflictCount})`;
+    }
+    return `Import ${totalImportCount} (keep both)`;
+  })();
+
+  const importPercent =
+    importProgress && importProgress.total > 0
+      ? Math.round((importProgress.current / importProgress.total) * 100)
+      : 0;
+
   return (
     <div className="hero-wrapper">
       <section className="hero-grid-stage">
         <span className="corner-label tl" aria-hidden="true">[ .FLAC ]</span>
-        <span className="corner-label tr" aria-hidden="true">[ .WAV · RAW ]</span>
+        <span className="corner-label tr" aria-hidden="true">[ .WAV · .SCRIBING ]</span>
         <span className="corner-label bl" aria-hidden="true">[ .MP3 · .M4A ]</span>
         <span className="corner-label br" aria-hidden="true">[ COHERE 2 ]</span>
 
@@ -154,26 +237,34 @@ export function UploadHero({
 
             <div
               className="dropzone-area"
-              role="button"
-              tabIndex={0}
-              aria-label="Upload an audio file"
-              onClick={() => inputRef.current?.click()}
+              role={staged || stagedImport ? undefined : 'button'}
+              tabIndex={staged || stagedImport ? undefined : 0}
+              aria-label={
+                staged || stagedImport
+                  ? undefined
+                  : 'Upload an audio file or import a .scribing backup'
+              }
+              onClick={() => {
+                if (!staged && !stagedImport) {
+                  inputRef.current?.click();
+                }
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
+                if (!staged && !stagedImport && (e.key === 'Enter' || e.key === ' ')) {
                   e.preventDefault();
                   inputRef.current?.click();
                 }
               }}
             >
-              {!staged ? (
+              {!staged && !stagedImport && (
                 <>
                   <div className="dropzone-icon">
                     <Upload size={20} strokeWidth={1.8} />
                   </div>
                   <div className="dropzone-title">
                     {dragging
-                      ? 'Release to load original audio'
-                      : 'Drop an audio file here, or click to browse'}
+                      ? 'Release to load audio or .scribing backup'
+                      : 'Drop an audio file or .scribing backup, or click to browse'}
                   </div>
                   <div className="dropzone-hint">
                     Stays entirely on your device · Saved locally in your browser library
@@ -183,9 +274,14 @@ export function UploadHero({
                     <span className="chip">.WAV</span>
                     <span className="chip">.MP3</span>
                     <span className="chip">.M4A</span>
+                    <span className="chip chip-accent" title="Import an exported track or library backup">
+                      .SCRIBING
+                    </span>
                   </div>
                 </>
-              ) : (
+              )}
+
+              {staged && !stagedImport && (
                 <div
                   className="staged-file-card"
                   onClick={(e) => e.stopPropagation()}
@@ -240,96 +336,308 @@ export function UploadHero({
                   </div>
                 </div>
               )}
+
+              {stagedImport && (
+                <div
+                  className="staged-import-panel"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="staged-file-card">
+                    <div className="staged-file-main">
+                      <div className="staged-file-badge import-badge">
+                        <Archive size={20} strokeWidth={1.75} />
+                      </div>
+                      <div className="staged-file-info">
+                        <div className="staged-file-name">
+                          {stagedImport.bundle.manifest.scope === 'track' &&
+                          stagedImport.bundle.tracks.length === 1
+                            ? stagedImport.bundle.tracks[0].title
+                            : stagedImport.bundle.fileName}
+                        </div>
+                        <div className="staged-file-meta">
+                          <span className="chip chip-accent">
+                            {totalImportCount} {totalImportCount === 1 ? 'track' : 'tracks'}
+                          </span>
+                          <span className="chip tabular">
+                            {formatBytes(stagedImport.bundle.totalAudioBytes)} audio
+                          </span>
+                          <span className="chip">
+                            Exported {formatRelativeDate(stagedImport.bundle.manifest.exportedAt)}
+                          </span>
+                          {conflictCount > 0 && (
+                            <span className="chip chip-warning tabular">
+                              {conflictCount} {conflictCount === 1 ? 'duplicate' : 'duplicates'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={isImporting}
+                        onClick={() => inputRef.current?.click()}
+                      >
+                        Replace
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-ghost btn-icon"
+                        disabled={isImporting}
+                        aria-label="Remove backup file"
+                        onClick={onClearStagedImport}
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="import-preview-list" role="list" aria-label="Tracks in backup">
+                    {stagedImport.bundle.tracks.map((track) => {
+                      const isDup = conflictSet.has(track.id);
+                      return (
+                        <div
+                          key={`${track.id}-${track.fileName}`}
+                          className="import-preview-row"
+                          role="listitem"
+                        >
+                          <div className="import-preview-main">
+                            <span className="import-preview-title">{track.title}</span>
+                            <span className="import-preview-meta tabular">
+                              {track.lines.length} lines · {getLanguageLabel(track.language)} ·{' '}
+                              {formatBytes(track.metadata.fileSize)}
+                            </span>
+                          </div>
+                          <div className="import-preview-badges">
+                            {isDup && <span className="chip chip-warning">Exists</span>}
+                            <span className="chip">{track.metadata.format}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {conflictCount > 0 && !isImporting && (
+                    <div className="import-conflict-box">
+                      <span className="popover-field-label" style={{ marginBottom: 0 }}>
+                        Duplicate handling ({conflictCount}{' '}
+                        {conflictCount === 1 ? 'match' : 'matches'} found in library)
+                      </span>
+                      <div
+                        className="segmented import-conflict-seg"
+                        role="group"
+                        aria-label="Duplicate handling mode"
+                      >
+                        {CONFLICT_MODES.map((mode) => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            className={`seg-btn ${
+                              importConflictMode === mode.id ? 'accent-active' : ''
+                            }`}
+                            style={{ flex: 1, justifyContent: 'center' }}
+                            onClick={() => onChangeImportConflictMode(mode.id)}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="import-conflict-desc">{activeConflictDesc}</p>
+                    </div>
+                  )}
+
+                  {isImporting && (
+                    <div className="import-progress-box" role="status" aria-live="polite">
+                      <div className="progress-meta-row">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                          <span className="spinner" style={{ width: 13, height: 13 }} aria-hidden="true" />
+                          Importing {importProgress.current} of {importProgress.total}:{' '}
+                          {importProgress.title}
+                        </span>
+                        <span className="tabular">{importPercent}%</span>
+                      </div>
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill"
+                          style={{ width: `${Math.max(4, importPercent)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
-            <div className="dock-toolbar">
-              <div className="dock-controls">
-                <div className="segmented" role="group" aria-label="Model selection">
-                  {MODEL_ORDER.map((id) => {
-                    const opt = MODEL_OPTIONS[id];
-                    const active = selectedModel === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className={`seg-btn ${active ? 'accent-active' : ''}`}
-                        onClick={() => onChangeModel(id)}
-                        title={opt.description}
-                      >
-                        {id === 'nano' ? 'Nano 450M' : 'Full 2B'}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <select
-                  className="dock-select"
-                  aria-label="Transcription language"
-                  value={selectedLanguage}
-                  onChange={(e) => onChangeLanguage(e.target.value)}
-                >
-                  {SUPPORTED_LANGUAGES.map((lang) => (
-                    <option key={lang.code} value={lang.code}>
-                      {lang.code === 'auto'
-                        ? 'Auto language'
-                        : `${lang.label} (${lang.nativeLabel})`}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="segmented" role="group" aria-label="Transcript formatting">
+            {stagedImport ? (
+              <div className="dock-toolbar">
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Restores original audio, word timestamps, waveform peaks &amp; metadata
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <button
                     type="button"
-                    className={`seg-btn ${transcriptMode === 'clean' ? 'active' : ''}`}
-                    onClick={() => onChangeTranscriptMode('clean')}
-                    title="Removes fillers and repetitions"
+                    className="btn btn-secondary btn-sm"
+                    disabled={isImporting}
+                    onClick={onClearStagedImport}
                   >
-                    Clean
+                    Cancel
                   </button>
                   <button
                     type="button"
-                    className={`seg-btn ${transcriptMode === 'verbatim' ? 'active' : ''}`}
-                    onClick={() => onChangeTranscriptMode('verbatim')}
-                    title="Keeps exact vocalizations and repetitions"
+                    className="btn btn-primary"
+                    disabled={isImporting}
+                    onClick={onConfirmImport}
                   >
-                    Verbatim
+                    {isImporting ? 'Importing…' : confirmImportLabel}
+                    {!isImporting && <ArrowRight size={15} />}
                   </button>
                 </div>
               </div>
+            ) : (
+              <>
+                <div className="dock-toolbar">
+                  <div className="dock-controls">
+                    <div className="segmented" role="group" aria-label="Model selection">
+                      {MODEL_ORDER.map((id) => {
+                        const opt = MODEL_OPTIONS[id];
+                        const active = selectedModel === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            className={`seg-btn ${active ? 'accent-active' : ''}`}
+                            onClick={() => onChangeModel(id)}
+                            title={opt.description}
+                          >
+                            {id === 'nano' ? 'Nano 450M' : 'Full 2B'}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  if (!staged) {
-                    inputRef.current?.click();
-                  } else {
-                    onStartTranscribe();
-                  }
-                }}
-              >
-                {staged ? 'Transcribe' : 'Select audio'}
-                <ArrowRight size={15} />
-              </button>
-            </div>
+                    <select
+                      className="dock-select"
+                      aria-label="Transcription language"
+                      value={selectedLanguage}
+                      onChange={(e) => onChangeLanguage(e.target.value)}
+                    >
+                      {SUPPORTED_LANGUAGES.map((lang) => (
+                        <option key={lang.code} value={lang.code}>
+                          {lang.code === 'auto'
+                            ? 'Auto language'
+                            : `${lang.label} (${lang.nativeLabel})`}
+                        </option>
+                      ))}
+                    </select>
 
-            <div className="dock-note-row">
-              <span className="mono" style={{ fontSize: 11 }}>
-                {modelOption.label} · {estLabel}{' '}
-                {usesQ4F16 ? 'q4f16' : 'q4'} cached locally after first load
-              </span>
-              {selectedModel === 'full' && (
-                <span className="dock-note-warn">
-                  <AlertTriangle size={13} />
-                  Large model — higher RAM/GPU usage on mobile
-                </span>
-              )}
-            </div>
+                    <div className="segmented" role="group" aria-label="Transcript formatting">
+                      <button
+                        type="button"
+                        className={`seg-btn ${transcriptMode === 'clean' ? 'active' : ''}`}
+                        onClick={() => onChangeTranscriptMode('clean')}
+                        title="Removes fillers and repetitions"
+                      >
+                        Clean
+                      </button>
+                      <button
+                        type="button"
+                        className={`seg-btn ${transcriptMode === 'verbatim' ? 'active' : ''}`}
+                        onClick={() => onChangeTranscriptMode('verbatim')}
+                        title="Keeps exact vocalizations and repetitions"
+                      >
+                        Verbatim
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      if (!staged) {
+                        inputRef.current?.click();
+                      } else {
+                        onStartTranscribe();
+                      }
+                    }}
+                  >
+                    {staged ? 'Transcribe' : 'Select file'}
+                    <ArrowRight size={15} />
+                  </button>
+                </div>
+
+                <div className="dock-note-row">
+                  <span className="mono" style={{ fontSize: 11 }}>
+                    {modelOption.label} · {estLabel}{' '}
+                    {usesQ4F16 ? 'q4f16' : 'q4'} cached locally after first load
+                  </span>
+                  {selectedModel === 'full' && (
+                    <span className="dock-note-warn">
+                      <AlertTriangle size={13} />
+                      Large model — higher RAM/GPU usage on mobile
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           {uploadError && (
             <div className="dock-error" role="alert">
               {uploadError}
+            </div>
+          )}
+
+          {importNotice && (
+            <div
+              className={`dock-notice ${importNotice.type === 'error' ? 'error' : 'success'}`}
+              role={importNotice.type === 'error' ? 'alert' : 'status'}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                {importNotice.type === 'success' ? (
+                  <CheckCircle2 size={15} />
+                ) : (
+                  <AlertTriangle size={15} />
+                )}
+                <span>{importNotice.message}</span>
+              </span>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                {importNotice.firstSavedTrackId && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      onDismissImportNotice();
+                      onOpenRecent(importNotice.firstSavedTrackId!);
+                    }}
+                  >
+                    <Play size={12} fill="currentColor" />
+                    Open track
+                  </button>
+                )}
+                {importNotice.type === 'success' && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      onDismissImportNotice();
+                      onOpenLibrary();
+                    }}
+                  >
+                    View library
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  aria-label="Dismiss notification"
+                  onClick={onDismissImportNotice}
+                >
+                  <X size={14} />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -350,7 +658,7 @@ export function UploadHero({
         </div>
         <div className="spec-cell">
           <span className="spec-kicker">[ 04 / EXPORT ]</span>
-          <span className="spec-value">LRC · SRT · VTT · TXT</span>
+          <span className="spec-value">LRC · SRT · VTT · TXT · SCRIBING</span>
         </div>
       </section>
 

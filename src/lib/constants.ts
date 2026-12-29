@@ -20,7 +20,6 @@ export const MODEL_OPTIONS: Record<ModelId, ModelOption> = {
     description: 'Maximum multilingual accuracy on dense mixes and subtle vocals. Larger download and memory footprint.',
     estimatedSizeQ4F16MB: 1610,
     estimatedSizeQ4MB: 2280,
-    recommendedMemoryNote: 'Best with WebGPU and 4+ GB free memory. Available on desktop and mobile.',
   },
 };
 
@@ -46,6 +45,8 @@ export const SUPPORTED_LANGUAGES: LanguageOption[] = [
 
 export const ACCEPTED_EXTENSIONS = ['.flac', '.mp3', '.wav', '.m4a'];
 
+export const SCRIBING_BUNDLE_EXTENSION = '.scribing';
+
 export const ACCEPTED_MIME_TYPES = [
   'audio/flac',
   'audio/x-flac',
@@ -63,6 +64,7 @@ export const ACCEPTED_MIME_TYPES = [
 export const FORMAT_ACCEPT_ATTR = [
   ...ACCEPTED_EXTENSIONS,
   ...ACCEPTED_MIME_TYPES,
+  SCRIBING_BUNDLE_EXTENSION,
 ].join(',');
 
 export const EXTENSION_TO_FORMAT: Record<string, AudioFormat> = {
@@ -73,7 +75,5 @@ export const EXTENSION_TO_FORMAT: Record<string, AudioFormat> = {
 };
 
 export const TARGET_SAMPLE_RATE = 16000;
-export const CHUNK_LENGTH_SECONDS = 30;
-export const CHUNK_OVERLAP_SECONDS = 5;
 export const WAVEFORM_BAR_COUNT = 160;
 export const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];

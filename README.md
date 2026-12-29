@@ -19,8 +19,8 @@ No backend server or audio uploads are required.
   - Phrase-aware line grouping tuned for sung pauses, plus RTL support for Arabic.
 - **Interactive waveform scrubber**: High-DPI canvas waveform with drag/click seeking, lyric-start ticks, hover timestamp/lyric tooltip, playback speed (`0.75×`–`2×`), loop, and volume controls.
 - **Multilingual & transcript modes**: Auto-detect or manually pick among 14 languages (English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Chinese, Japanese, Korean, Vietnamese, Arabic) and switch between **Clean** and **Verbatim** output.
-- **Re-transcribe & export**: Re-run a loaded track with a different model, language, or mode without re-uploading, and export synced lyrics to `.lrc`, `.srt`, `.vtt`, or `.txt`.
-- **Local library**: Saves audio blobs, metadata, waveform peaks, and transcripts in browser IndexedDB with storage usage readout, reopen, delete, and clear-all controls.
+- **Re-transcribe & export**: Re-run a loaded track with a different model, language, or mode without re-uploading, and export synced lyrics to `.lrc`, `.srt`, `.vtt`, or `.txt` — or export a full **Portable Backup (`.scribing`)** containing the raw audio, metadata, waveform peaks, and synced line/word timestamps.
+- **Local library & cross-device sync**: Saves audio blobs, metadata, waveform peaks, and transcripts in browser IndexedDB with storage usage readout, reopen, delete, and clear-all controls. Select individual tracks with checkboxes or export the whole library to a single `.scribing` file via **Export library** / **Export selected** (next to **Upload track**), then drop that `.scribing` file onto the Studio dropzone on another device to import it with duplicate handling (**Skip duplicates**, **Replace existing**, or **Keep both**).
 - **Dark-mode-only UI**: Built around a dark carbon technical grid layout with responsive desktop and mobile views.
 
 ## How Model Caching Works
@@ -28,6 +28,16 @@ No backend server or audio uploads are required.
 - **In memory (RAM / GPU VRAM)**: Only one initialized model session is kept loaded inside the worker (`cachedSession`). Transcribing another song with the same model/settings skips downloading and session initialization. Switching models (e.g., Nano ↔ Full 2B) or triggering a backend fallback disposes the previous session before loading the next one.
 - **On disk (Browser Cache Storage)**: `env.useBrowserCache = true` keeps downloaded weights cached across refreshes until the browser evicts storage.
 - **Backend selection**: Automatically prefers `webgpu` with `q4f16` when `shader-f16` is available, falling back to `webgpu` `q4`, then `wasm` `q4` if initialization or inference fails.
+
+## Portable Backup Format (`.scribing`)
+
+`.scribing` is a zero-dependency binary container designed for moving tracks or whole libraries between browsers/devices without base64 bloat or re-encoding:
+
+1. **Header (16 bytes)**: 8-byte ASCII magic (`SCRIBING`), 4-byte little-endian `uint32` format version (`1`), and 4-byte little-endian `uint32` manifest byte length.
+2. **Manifest (UTF-8 JSON)**: `app`, `formatVersion`, `scope` (`track` | `library`), `exportedAt`, and per-track metadata, waveform peaks, line/word timestamps, transcript settings, and audio payload size/MIME type.
+3. **Audio payloads**: Raw source audio blobs concatenated sequentially in manifest order.
+
+Export uses lazy `Blob` composition and import uses `file.slice(...)` so large lossless files do not need to be copied into JS heap memory all at once.
 
 ## Keyboard Shortcuts
 
@@ -53,15 +63,16 @@ Inside the Studio player view:
 ```text
 src/
   components/
-    LibraryView.tsx       # IndexedDB saved tracks table & storage readout
+    LibraryView.tsx       # IndexedDB saved tracks table, multi-select export & storage readout
     LyricsCanvas.tsx      # Synced line/word lyric rendering & auto-scroll
     PlayerDock.tsx        # Pinned transport bar & shortcuts popover
-    StudioView.tsx        # Track header, progress panel, re-transcribe & export
+    StudioView.tsx        # Track header, progress panel, re-transcribe & export (.lrc/.srt/.vtt/.txt/.scribing)
     TopNav.tsx            # Navigation pills & live WebGPU/WASM status badge
-    UploadHero.tsx        # Drag-and-drop upload dock & model/language controls
+    UploadHero.tsx        # Drag-and-drop audio upload & .scribing backup import dock
     WaveformScrubber.tsx  # Interactive high-DPI canvas waveform scrubber
   lib/
     audio.ts              # Format validation, FLAC/WAV header parsing, decoding & peaks
+    bundle.ts             # .scribing binary backup encoder, validator & importer
     constants.ts          # Model definitions, 14 languages, accepted formats
     exporters.ts          # LRC, SRT, VTT, and TXT exporters
     format.ts             # Time, byte, duration, date, and language formatters

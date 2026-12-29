@@ -328,33 +328,3 @@ export async function decodeAudioForAnalysis(file: Blob): Promise<DecodedAnalysi
     channels,
   };
 }
-
-/**
- * Best-effort peak extraction when displaying a staged/stored audio file before transcription.
- */
-export async function extractWaveformPeaksOnly(file: Blob): Promise<{
-  peaks: number[];
-  duration?: number;
-  sampleRate?: number;
-  channels?: number;
-} | null> {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    const arrayBuffer = await file.arrayBuffer();
-    const audioCtx = new AudioCtx();
-    try {
-      const decoded = await audioCtx.decodeAudioData(arrayBuffer);
-      return {
-        peaks: computeWaveformPeaks(decoded, WAVEFORM_BAR_COUNT),
-        duration: decoded.duration,
-        sampleRate: decoded.sampleRate,
-        channels: decoded.numberOfChannels,
-      };
-    } finally {
-      await audioCtx.close().catch(() => undefined);
-    }
-  } catch {
-    return null;
-  }
-}

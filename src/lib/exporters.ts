@@ -69,6 +69,21 @@ export function exportToTxt(lines: LyricLine[]): string {
   return lines.map((line) => line.text).join('\n');
 }
 
+export function sanitizeFileName(name: string, fallback = 'export'): string {
+  return name.replace(/[<>:"/\\|?*]+/g, '_').trim() || fallback;
+}
+
+export function triggerBlobDownload(blob: Blob, fileName: string, revokeDelayMs = 1000): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), revokeDelayMs);
+}
+
 export function downloadLyrics(
   track: Pick<TrackRecord, 'title' | 'lines' | 'metadata'>,
   format: ExportFormat,
@@ -93,14 +108,7 @@ export function downloadLyrics(
       break;
   }
 
-  const safeTitle = track.title.replace(/[<>:"/\\|?*]+/g, '_').trim() || 'lyrics';
+  const safeTitle = sanitizeFileName(track.title, 'lyrics');
   const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${safeTitle}.${format}`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerBlobDownload(blob, `${safeTitle}.${format}`);
 }

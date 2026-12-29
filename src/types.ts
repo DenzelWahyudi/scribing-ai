@@ -19,7 +19,6 @@ export interface ModelOption {
   description: string;
   estimatedSizeQ4F16MB: number;
   estimatedSizeQ4MB: number;
-  recommendedMemoryNote?: string;
 }
 
 export interface LanguageOption {
@@ -69,7 +68,6 @@ export interface TrackRecord {
   quantization?: 'q4f16' | 'q4';
   backend?: ComputeBackend;
   language: string;
-  detectedLanguage?: string;
   transcriptMode: TranscriptMode;
   createdAt: number;
   updatedAt: number;

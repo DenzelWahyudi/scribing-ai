@@ -6,6 +6,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
+import { downloadScribingBundle } from '../lib/bundle';
 import { MODEL_ORDER, MODEL_OPTIONS, SUPPORTED_LANGUAGES } from '../lib/constants';
 import { downloadLyrics, type ExportFormat } from '../lib/exporters';
 import { formatBytes, formatDurationMs, getLanguageLabel } from '../lib/format';
@@ -84,6 +85,7 @@ export function StudioView({
   onUploadAnother,
 }: StudioViewProps) {
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [retranscribeOpen, setRetranscribeOpen] = useState(false);
   const [retryModel, setRetryModel] = useState<ModelId>(track.modelId);
   const [retryLanguage, setRetryLanguage] = useState<string>(track.language);
@@ -265,8 +267,9 @@ export function StudioView({
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              disabled={track.lines.length === 0}
+              disabled={isWorking || track.lines.length === 0}
               onClick={() => {
+                setExportError(null);
                 setExportOpen((prev) => !prev);
                 setRetranscribeOpen(false);
               }}
@@ -290,6 +293,29 @@ export function StudioView({
                     <span className="popover-item-ext">{fmt.desc}</span>
                   </button>
                 ))}
+                <div className="popover-divider" role="separator" />
+                <button
+                  type="button"
+                  className="popover-item popover-item-backup"
+                  onClick={() => {
+                    try {
+                      downloadScribingBundle([track], 'track');
+                      setExportError(null);
+                      setExportOpen(false);
+                    } catch (err) {
+                      setExportError(
+                        err instanceof Error ? err.message : 'Failed to export backup.',
+                      );
+                      setExportOpen(false);
+                    }
+                  }}
+                >
+                  <span className="popover-item-stack">
+                    <span>Portable Backup</span>
+                    <span className="popover-item-sub">Audio + synced lyrics</span>
+                  </span>
+                  <span className="popover-item-ext">.scribing</span>
+                </button>
               </div>
             )}
           </div>
@@ -446,6 +472,22 @@ export function StudioView({
       {storageNotice && (
         <div className="notice-bar">
           <span>{storageNotice}</span>
+        </div>
+      )}
+
+      {exportError && (
+        <div className="notice-bar error" role="alert">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <AlertTriangle size={14} />
+            Backup export failed: {exportError}
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setExportError(null)}
+          >
+            Dismiss
+          </button>
         </div>
       )}
 

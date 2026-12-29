@@ -178,13 +178,6 @@ export function findActiveLineIndex(lines: LyricLine[], currentTime: number): nu
 
   if (candidate === -1) return -1;
 
-  const line = lines[candidate];
-  const next = lines[candidate + 1];
-  // Keep line highlighted briefly into short instrumental gaps for natural flow.
-  const holdUntil = next ? Math.min(next.start, line.end + 1.8) : line.end + 2.5;
-  if (currentTime <= holdUntil) {
-    return candidate;
-  }
   return candidate;
 }
 

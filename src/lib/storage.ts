@@ -86,6 +86,71 @@ export async function getTrackFromLibrary(id: string): Promise<TrackRecord | nul
   }
 }
 
+export async function getTracksFromLibrary(ids: string[]): Promise<TrackRecord[]> {
+  if (ids.length === 0) return [];
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openDb();
+    return await new Promise<TrackRecord[]>((resolve, reject) => {
+      const tx = db!.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const found: TrackRecord[] = [];
+      let pending = ids.length;
+      let settled = false;
+
+      const fail = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error('Failed to load tracks.'));
+      };
+
+      for (const id of ids) {
+        const req = store.get(id);
+        req.onsuccess = () => {
+          if (req.result) {
+            found.push(req.result as TrackRecord);
+          }
+          pending -= 1;
+          if (pending === 0 && !settled) {
+            settled = true;
+            resolve(found);
+          }
+        };
+        req.onerror = () => fail(req.error);
+      }
+
+      tx.onerror = () => fail(tx.error);
+    });
+  } finally {
+    db?.close();
+  }
+}
+
+export async function getAllTracksFromLibrary(): Promise<TrackRecord[]> {
+  let db: IDBDatabase | null = null;
+  try {
+    db = await openDb();
+    return await new Promise<TrackRecord[]>((resolve, reject) => {
+      const tx = db!.transaction(STORE_NAME, 'readonly');
+      const index = tx.objectStore(STORE_NAME).index('updatedAt');
+      const results: TrackRecord[] = [];
+      const req = index.openCursor(null, 'prev');
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(results);
+          return;
+        }
+        results.push(cursor.value as TrackRecord);
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error ?? new Error('Failed to read local library.'));
+    });
+  } finally {
+    db?.close();
+  }
+}
+
 export async function listLibrarySummaries(): Promise<TrackSummary[]> {
   let db: IDBDatabase | null = null;
   try {

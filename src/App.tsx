@@ -2,19 +2,34 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { LibraryView } from './components/LibraryView';
 import { StudioView } from './components/StudioView';
 import { TopNav } from './components/TopNav';
-import { UploadHero, type StagedUpload } from './components/UploadHero';
+import {
+  UploadHero,
+  type ImportNotice,
+  type ImportProgress,
+  type StagedImport,
+  type StagedUpload,
+} from './components/UploadHero';
 import {
   decodeAudioForAnalysis,
   inspectAudioMetadata,
   validateAudioFile,
 } from './lib/audio';
+import {
+  downloadScribingBundle,
+  importScribingBundle,
+  isScribingBundleFile,
+  parseScribingBundle,
+  type ImportConflictMode,
+} from './lib/bundle';
 import { stripFileExtension } from './lib/format';
 import { findActiveLineIndex } from './lib/lyrics';
 import {
   clearLibrary,
   deleteTrackFromLibrary,
+  getAllTracksFromLibrary,
   getStorageEstimate,
   getTrackFromLibrary,
+  getTracksFromLibrary,
   listLibrarySummaries,
   saveTrackToLibrary,
 } from './lib/storage';
@@ -69,7 +84,17 @@ export function App() {
   const [shaderF16Supported, setShaderF16Supported] = useState(false);
 
   const [staged, setStaged] = useState<StagedUpload | null>(null);
+  const [stagedImport, setStagedImport] = useState<StagedImport | null>(null);
+  const [importConflictMode, setImportConflictMode] = useState<ImportConflictMode>('skip');
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null);
+  const [importNotice, setImportNotice] = useState<ImportNotice | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const [isExportingLibrary, setIsExportingLibrary] = useState(false);
+  const [libraryExportNotice, setLibraryExportNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const [activeTrack, setActiveTrack] = useState<TrackRecord | null>(null);
   const [activeObjectUrl, setActiveObjectUrl] = useState<string | null>(null);
@@ -495,6 +520,33 @@ export function App() {
 
   const handleSelectFile = useCallback(async (file: File) => {
     setUploadError(null);
+    setImportNotice(null);
+
+    if (isScribingBundleFile(file)) {
+      setStaged(null);
+      try {
+        const [bundle, existing] = await Promise.all([
+          parseScribingBundle(file),
+          listLibrarySummaries(),
+        ]);
+        const existingIdSet = new Set(existing.map((t) => t.id));
+        const conflictIds = Array.from(
+          new Set(bundle.tracks.filter((t) => existingIdSet.has(t.id)).map((t) => t.id)),
+        );
+        setStagedImport({ bundle, conflictIds });
+        setImportConflictMode('skip');
+      } catch (err) {
+        setStagedImport(null);
+        setUploadError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read the selected .scribing backup file.',
+        );
+      }
+      return;
+    }
+
+    setStagedImport(null);
     const check = validateAudioFile(file);
     if (!check.valid || !check.format) {
       setUploadError(check.error ?? 'Unsupported file format.');
@@ -506,6 +558,97 @@ export function App() {
       title: stripFileExtension(file.name),
       metadata,
     });
+  }, []);
+
+  const handleConfirmImport = useCallback(async () => {
+    if (!stagedImport) return;
+    setUploadError(null);
+    setImportNotice(null);
+    setImportProgress({
+      current: 0,
+      total: stagedImport.bundle.tracks.length,
+      title: stagedImport.bundle.tracks[0]?.title ?? '',
+    });
+
+    try {
+      const result = await importScribingBundle(
+        stagedImport.bundle,
+        importConflictMode,
+        (current, total, title) => {
+          setImportProgress({ current, total, title });
+        },
+      );
+      await refreshLibrary();
+      setStagedImport(null);
+
+      const parts: string[] = [];
+      if (result.imported > 0) {
+        parts.push(`${result.imported} imported`);
+      }
+      if (result.replaced > 0) {
+        parts.push(`${result.replaced} replaced`);
+      }
+      if (result.skipped > 0) {
+        parts.push(`${result.skipped} skipped`);
+      }
+      if (result.failed > 0) {
+        parts.push(`${result.failed} failed`);
+      }
+      const summary = parts.length > 0 ? parts.join(', ') : 'No changes made';
+      const hasSuccess = result.imported > 0 || result.replaced > 0;
+      setImportNotice({
+        type: result.failed > 0 && !hasSuccess ? 'error' : 'success',
+        message: result.error
+          ? `Backup import finished (${summary}). ${result.error}`
+          : `Backup import finished: ${summary}.`,
+        firstSavedTrackId:
+          result.imported + result.replaced === 1 ? result.firstSavedTrackId : undefined,
+      });
+    } catch (err) {
+      setImportNotice({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Failed to import tracks from backup.',
+      });
+    } finally {
+      setImportProgress(null);
+    }
+  }, [stagedImport, importConflictMode, refreshLibrary]);
+
+  const handleExportLibraryTracks = useCallback(async (selectedIds: string[]) => {
+    setIsExportingLibrary(true);
+    setLibraryExportNotice(null);
+    try {
+      const isSubset = selectedIds.length > 0;
+      const records = isSubset
+        ? await getTracksFromLibrary(selectedIds)
+        : await getAllTracksFromLibrary();
+
+      if (records.length === 0) {
+        setLibraryExportNotice({
+          type: 'error',
+          message: isSubset
+            ? 'None of the selected tracks could be loaded from local storage.'
+            : 'Your local library is empty.',
+        });
+        return;
+      }
+
+      const scope: 'track' | 'library' = isSubset && records.length === 1 ? 'track' : 'library';
+      const labelOverride = isSubset && records.length > 1 ? 'scribing-selection' : undefined;
+      const fileName = downloadScribingBundle(records, scope, labelOverride);
+      setLibraryExportNotice({
+        type: 'success',
+        message: `Exported ${records.length} ${records.length === 1 ? 'track' : 'tracks'} to ${fileName}.`,
+      });
+    } catch (err) {
+      setLibraryExportNotice({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to export library backup.',
+      });
+    } finally {
+      setIsExportingLibrary(false);
+    }
   }, []);
 
   const handleStartTranscribe = useCallback(async () => {
@@ -590,6 +733,10 @@ export function App() {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
+    setStaged(null);
+    setStagedImport(null);
+    setUploadError(null);
+    setImportNotice(null);
     setTranscription(createInitialTranscriptionState());
     setStorageNotice(null);
     setCurrentTime(0);
@@ -707,6 +854,10 @@ export function App() {
             storageUsage={storageInfo.usage}
             storageQuota={storageInfo.quota}
             activeTrackId={activeTrack?.id}
+            isExporting={isExportingLibrary}
+            exportNotice={libraryExportNotice}
+            onDismissNotice={() => setLibraryExportNotice(null)}
+            onExportTracks={handleExportLibraryTracks}
             onOpenTrack={handleOpenSavedTrack}
             onDeleteTrack={handleDeleteSavedTrack}
             onClearAll={handleClearLibrary}
@@ -748,6 +899,10 @@ export function App() {
         ) : (
           <UploadHero
             staged={staged}
+            stagedImport={stagedImport}
+            importConflictMode={importConflictMode}
+            importProgress={importProgress}
+            importNotice={importNotice}
             uploadError={uploadError}
             selectedModel={selectedModel}
             selectedLanguage={selectedLanguage}
@@ -760,6 +915,13 @@ export function App() {
               setStaged(null);
               setUploadError(null);
             }}
+            onClearStagedImport={() => {
+              setStagedImport(null);
+              setUploadError(null);
+            }}
+            onChangeImportConflictMode={setImportConflictMode}
+            onConfirmImport={handleConfirmImport}
+            onDismissImportNotice={() => setImportNotice(null)}
             onChangeModel={setSelectedModel}
             onChangeLanguage={setSelectedLanguage}
             onChangeTranscriptMode={setTranscriptMode}
