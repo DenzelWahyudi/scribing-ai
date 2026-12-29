@@ -1,78 +1,106 @@
-# React + TypeScript + Vite
+# scribing.ai
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Browser-local music transcription powered by **Cohere Transcribe 2**. Upload an audio file, generate timestamped lyrics entirely on your device via WebGPU (with WebAssembly fallback), and play back your untouched source audio with synced line-by-line or word-by-word highlighting.
 
-Currently, two official plugins are available:
+No backend server or audio uploads are required.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Features
 
-## React Compiler
+- **100% client-side transcription**: Runs ONNX conversions of Cohere Transcribe 2 in a dedicated Web Worker using `@huggingface/transformers` (Transformers.js v4).
+- **Selectable models on desktop and mobile**:
+  - **Cohere Transcribe 2 Nano** (`450M`, default) — `onnx-community/cohere-transcribe-2.0-nano-ONNX` (~371 MB `q4f16` / ~543 MB `q4`).
+  - **Cohere Transcribe 2** (`2B`) — `onnx-community/cohere-transcribe-2.0-ONNX` (~1.61 GB `q4f16` / ~2.28 GB `q4`).
+- **Supported formats**: `FLAC`, `WAV`, `MP3`, and `M4A`.
+- **Uncompressed source playback**: Plays the uploaded `File`/`Blob` directly via `URL.createObjectURL(blob)` with no re-encoding or compression. A separate read-only 16 kHz mono copy is decoded solely for waveform peaks and transcription.
+- **Synced lyrics & karaoke toggle**:
+  - Line-by-line highlighting by default, with a **Line by line / Word by word** toggle using native word-level timestamps (`return_alignment_logits`).
+  - Click any line (or individual word in word mode) to seek immediately.
+  - Smooth auto-scroll that pauses when scrolling manually, with a **Jump to playing line** button.
+  - Phrase-aware line grouping tuned for sung pauses, plus RTL support for Arabic.
+- **Interactive waveform scrubber**: High-DPI canvas waveform with drag/click seeking, lyric-start ticks, hover timestamp/lyric tooltip, playback speed (`0.75×`–`2×`), loop, and volume controls.
+- **Multilingual & transcript modes**: Auto-detect or manually pick among 14 languages (English, French, German, Spanish, Italian, Portuguese, Dutch, Polish, Greek, Chinese, Japanese, Korean, Vietnamese, Arabic) and switch between **Clean** and **Verbatim** output.
+- **Re-transcribe & export**: Re-run a loaded track with a different model, language, or mode without re-uploading, and export synced lyrics to `.lrc`, `.srt`, `.vtt`, or `.txt`.
+- **Local library**: Saves audio blobs, metadata, waveform peaks, and transcripts in browser IndexedDB with storage usage readout, reopen, delete, and clear-all controls.
+- **Dark-mode-only UI**: Built around a dark carbon technical grid layout with responsive desktop and mobile views.
 
-The React Compiler is enabled on this template. See [this documentation](https://react.dev/learn/react-compiler) for more information.
+## How Model Caching Works
 
-Note: This will impact Vite dev & build performances.
-You can also try [the experimental native React Compiler support in plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md#rust-react-compiler) by using `compiler: true` in the plugin options instead of using the Babel plugin.
+- **In memory (RAM / GPU VRAM)**: Only one initialized model session is kept loaded inside the worker (`cachedSession`). Transcribing another song with the same model/settings skips downloading and session initialization. Switching models (e.g., Nano ↔ Full 2B) or triggering a backend fallback disposes the previous session before loading the next one.
+- **On disk (Browser Cache Storage)**: `env.useBrowserCache = true` keeps downloaded weights cached across refreshes until the browser evicts storage.
+- **Backend selection**: Automatically prefers `webgpu` with `q4f16` when `shader-f16` is available, falling back to `webgpu` `q4`, then `wasm` `q4` if initialization or inference fails.
 
-## Expanding the ESLint configuration
+## Keyboard Shortcuts
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Inside the Studio player view:
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+| Key | Action |
+| --- | --- |
+| `Space` | Play / Pause |
+| `←` / `→` | Seek −5s / +5s |
+| `↑` / `↓` | Jump to previous / next lyric line |
+| `W` | Toggle line-by-line / word-by-word highlighting |
+| `L` | Toggle track loop |
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+## Tech Stack
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+- React 19, TypeScript 6, Vite 8 (with React Compiler)
+- `@huggingface/transformers` (ONNX Runtime Web — WebGPU & WASM)
+- `lucide-react`
+- Native Web Audio API, Canvas 2D, Web Workers, and IndexedDB
 
+## Project Structure
+
+```text
+src/
+  components/
+    LibraryView.tsx       # IndexedDB saved tracks table & storage readout
+    LyricsCanvas.tsx      # Synced line/word lyric rendering & auto-scroll
+    PlayerDock.tsx        # Pinned transport bar & shortcuts popover
+    StudioView.tsx        # Track header, progress panel, re-transcribe & export
+    TopNav.tsx            # Navigation pills & live WebGPU/WASM status badge
+    UploadHero.tsx        # Drag-and-drop upload dock & model/language controls
+    WaveformScrubber.tsx  # Interactive high-DPI canvas waveform scrubber
+  lib/
+    audio.ts              # Format validation, FLAC/WAV header parsing, decoding & peaks
+    constants.ts          # Model definitions, 14 languages, accepted formats
+    exporters.ts          # LRC, SRT, VTT, and TXT exporters
+    format.ts             # Time, byte, duration, date, and language formatters
+    lyrics.ts             # Word-to-line phrase grouping & binary-search lookup
+    storage.ts            # Typed IndexedDB persistence layer
+  workers/
+    transcribe.worker.ts  # Cohere Transcribe 2 Web Worker, fallback & caching
+  App.tsx                 # App state, audio element, 60fps clock & worker bridge
+  index.css               # Dark carbon design system & responsive styles
+  types.ts                # Shared TypeScript interfaces & worker message types
+vercel.json               # COOP/COEP headers, asset caching & SPA rewrites
+vite.config.ts            # ES-module worker config & dev/preview COOP/COEP headers
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+## Development
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+npm install
+npm run dev
 ```
+
+Other scripts:
+
+```bash
+npm run build   # Type-check with tsc -b and build dist/
+npm run preview # Serve dist/ locally with COOP/COEP headers
+npm run lint    # Run ESLint
+```
+
+## Deployment (Vercel)
+
+This app deploys as a static Vite build with zero backend configuration. [vercel.json](./vercel.json) is preconfigured with:
+
+- `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (enables `SharedArrayBuffer` for multi-threaded WASM fallback while still allowing Hugging Face CDN model fetches).
+- Immutable cache headers for `/assets/*` and SPA fallback rewrites to `/index.html`.
+
+Note: The production bundle includes a ~28.7 MB self-hosted ONNX Runtime WASM binary (`ort-wasm-simd-threaded.asyncify-*.wasm`), which fits within Vercel's static asset limits.
+
+## Notes & Limitations
+
+- Cohere Transcribe 2 is primarily trained for speech recognition rather than singing, so dense instrumentation, heavy reverb, or sustained vocals may produce occasional transcription errors. Selecting the track language explicitly or retrying with **Full 2B** can help on difficult mixes.
+- Model files are downloaded directly from Hugging Face on first use (no model weights are bundled in the repo). Large models require significant free RAM/VRAM, especially on mobile devices.
