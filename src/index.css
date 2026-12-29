@@ -1621,15 +1621,16 @@ button:disabled {
 }
 
 .jump-current-pill {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  bottom: 162px;
+  bottom: calc(100% + 14px);
   transform: translateX(-50%);
-  z-index: 35;
+  z-index: 40;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 8px 14px;
+  white-space: nowrap;
   border-radius: var(--radius-pill);
   background: rgba(19, 19, 24, 0.96);
   border: 1px solid var(--border-accent);
@@ -1673,9 +1674,6 @@ button:disabled {
   }
   .lyric-text {
     font-size: 1.24rem;
-  }
-  .jump-current-pill {
-    bottom: 194px;
   }
 }
 

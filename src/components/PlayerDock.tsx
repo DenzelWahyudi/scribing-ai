@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDown,
   Keyboard,
   Pause,
   Play,
@@ -26,6 +27,8 @@ interface PlayerDockProps {
   isMuted: boolean;
   playbackRate: number;
   lines: LyricLine[];
+  showJumpPill: boolean;
+  onJumpToPlayingLine: () => void;
   onTogglePlay: () => void;
   onSeek: (time: number) => void;
   onSkipBy: (delta: number) => void;
@@ -47,6 +50,8 @@ export function PlayerDock({
   isMuted,
   playbackRate,
   lines,
+  showJumpPill,
+  onJumpToPlayingLine,
   onTogglePlay,
   onSeek,
   onSkipBy,
@@ -73,6 +78,16 @@ export function PlayerDock({
 
   return (
     <footer className="player-dock" aria-label="Audio playback controls">
+      {showJumpPill && (
+        <button
+          type="button"
+          className="jump-current-pill"
+          onClick={onJumpToPlayingLine}
+        >
+          <ArrowDown size={13} />
+          Jump to playing line
+        </button>
+      )}
       <div className="player-dock-inner">
         <WaveformScrubber
           peaks={peaks}

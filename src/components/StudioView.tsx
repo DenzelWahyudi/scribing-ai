@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Download,
@@ -10,6 +10,7 @@ import { downloadScribingBundle } from '../lib/bundle';
 import { MODEL_ORDER, MODEL_OPTIONS, SUPPORTED_LANGUAGES } from '../lib/constants';
 import { downloadLyrics, type ExportFormat } from '../lib/exporters';
 import { formatBytes, formatDurationMs, getLanguageLabel } from '../lib/format';
+import { findActiveLineIndex } from '../lib/lyrics';
 import { LyricsCanvas } from './LyricsCanvas';
 import { PlayerDock } from './PlayerDock';
 import type {
@@ -92,6 +93,11 @@ export function StudioView({
   const [retryModel, setRetryModel] = useState<ModelId>(track.modelId);
   const [retryLanguage, setRetryLanguage] = useState<string>(track.language);
   const [retryMode, setRetryMode] = useState<TranscriptMode>(track.transcriptMode);
+  const [autoScrollPaused, setAutoScrollPaused] = useState(false);
+
+  const activeIndex = findActiveLineIndex(track.lines, currentTime);
+  const handlePauseAutoScroll = useCallback(() => setAutoScrollPaused(true), []);
+  const handleJumpToPlayingLine = useCallback(() => setAutoScrollPaused(false), []);
 
   const exportRef = useRef<HTMLDivElement | null>(null);
   const retranscribeRef = useRef<HTMLDivElement | null>(null);
@@ -505,9 +511,12 @@ export function StudioView({
       <main className="lyrics-stage">
         <LyricsCanvas
           lines={track.lines}
+          activeIndex={activeIndex}
           currentTime={currentTime}
           highlightMode={highlightMode}
           isTranscribing={isWorking}
+          autoScrollPaused={autoScrollPaused}
+          onPauseAutoScroll={handlePauseAutoScroll}
           onSeek={onSeek}
         />
       </main>
@@ -522,6 +531,8 @@ export function StudioView({
         isMuted={isMuted}
         playbackRate={playbackRate}
         lines={track.lines}
+        showJumpPill={autoScrollPaused && activeIndex >= 0}
+        onJumpToPlayingLine={handleJumpToPlayingLine}
         onTogglePlay={onTogglePlay}
         onSeek={onSeek}
         onSkipBy={onSkipBy}
