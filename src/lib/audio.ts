@@ -1,4 +1,10 @@
 import {
+  decodeAlacBuffer,
+  decodedAlacToChannelData,
+  encodeDecodedAlacToWavBlob,
+  inspectMp4AlacHeader,
+} from './alac';
+import {
   ACCEPTED_EXTENSIONS,
   ACCEPTED_MIME_TYPES,
   EXTENSION_TO_FORMAT,
@@ -151,6 +157,11 @@ function probeDurationWithElement(file: Blob): Promise<number> {
   });
 }
 
+export function canBrowserPlayAlac(): boolean {
+  if (typeof Audio === 'undefined') return false;
+  return new Audio().canPlayType('audio/mp4; codecs="alac"') !== '';
+}
+
 export async function inspectAudioMetadata(file: File, format: AudioFormat): Promise<AudioMetadata> {
   let parsed: ParsedContainerInfo = {};
 
@@ -158,6 +169,20 @@ export async function inspectAudioMetadata(file: File, format: AudioFormat): Pro
     try {
       const head = await file.slice(0, 65536).arrayBuffer();
       parsed = format === 'FLAC' ? parseFlacHeader(head) : parseWavHeader(head);
+    } catch {
+      parsed = {};
+    }
+  } else if (format === 'M4A') {
+    try {
+      const alac = await inspectMp4AlacHeader(file);
+      if (alac) {
+        parsed = {
+          sampleRate: alac.config.sampleRate,
+          channels: alac.config.numChannels,
+          bitDepth: alac.config.bitDepth,
+          duration: alac.duration,
+        };
+      }
     } catch {
       parsed = {};
     }
@@ -275,12 +300,94 @@ export interface DecodedAnalysisResult {
   duration: number;
   sampleRate: number;
   channels: number;
+  /** Lossless PCM WAV blob populated only when the browser cannot natively decode the source (e.g. ALAC). */
+  playableBlob?: Blob;
+}
+
+async function resampleBufferTo16k(
+  decoded: AudioBuffer,
+  audioCtxFallbackChannels?: Float32Array[],
+): Promise<Float32Array> {
+  const sampleRate = decoded.sampleRate;
+  if (sampleRate === TARGET_SAMPLE_RATE) {
+    return mixToMono(decoded);
+  }
+  try {
+    const targetFrames = Math.max(1, Math.ceil(decoded.duration * TARGET_SAMPLE_RATE));
+    const offline = new OfflineAudioContext(1, targetFrames, TARGET_SAMPLE_RATE);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start(0);
+    const resampled = await offline.startRendering();
+    return resampled.getChannelData(0).slice();
+  } catch {
+    if (audioCtxFallbackChannels) {
+      const length = audioCtxFallbackChannels[0]?.length ?? 0;
+      const mono = new Float32Array(length);
+      const count = audioCtxFallbackChannels.length;
+      for (let c = 0; c < count; c++) {
+        const ch = audioCtxFallbackChannels[c];
+        for (let i = 0; i < length; i++) mono[i] += ch[i];
+      }
+      const scale = count > 0 ? 1 / count : 1;
+      for (let i = 0; i < length; i++) mono[i] *= scale;
+      return resampleLinear(mono, sampleRate, TARGET_SAMPLE_RATE);
+    }
+    return resampleLinear(mixToMono(decoded), sampleRate, TARGET_SAMPLE_RATE);
+  }
+}
+
+async function decodeAlacForAnalysis(
+  arrayBuffer: ArrayBuffer,
+  audioCtx: AudioContext,
+): Promise<DecodedAnalysisResult | null> {
+  const decodedAlac = decodeAlacBuffer(arrayBuffer);
+  if (!decodedAlac) return null;
+
+  const channelData = decodedAlacToChannelData(decodedAlac);
+  const buffer = audioCtx.createBuffer(
+    decodedAlac.channels,
+    decodedAlac.frameCount,
+    decodedAlac.sampleRate,
+  );
+  for (let c = 0; c < decodedAlac.channels; c++) {
+    buffer.getChannelData(c).set(channelData[c]);
+  }
+
+  const peaks = computeWaveformPeaks(buffer, WAVEFORM_BAR_COUNT);
+  const mono16k = await resampleBufferTo16k(buffer, channelData);
+  const playableBlob = canBrowserPlayAlac() ? undefined : encodeDecodedAlacToWavBlob(decodedAlac);
+
+  return {
+    mono16k,
+    peaks,
+    duration: decodedAlac.duration,
+    sampleRate: decodedAlac.sampleRate,
+    channels: decodedAlac.channels,
+    playableBlob,
+  };
+}
+
+/**
+ * Decodes an ALAC `.m4a` Blob into a lossless PCM WAV Blob for `<audio>` playback
+ * in browsers without native ALAC decoding. Returns the original Blob untouched
+ * if the browser supports ALAC natively or the file is not ALAC.
+ */
+export async function resolvePlayableAudioBlob(file: Blob): Promise<Blob> {
+  if (canBrowserPlayAlac()) return file;
+  const alacHeader = await inspectMp4AlacHeader(file);
+  if (!alacHeader) return file;
+  const decoded = decodeAlacBuffer(await file.arrayBuffer());
+  if (!decoded) return file;
+  return encodeDecodedAlacToWavBlob(decoded);
 }
 
 /**
  * Decodes a read-only analysis copy of the original file for waveform peaks
  * and 16 kHz mono transcription input. The original File/Blob is never altered
- * or re-encoded — playback always streams directly from the raw source blob.
+ * or re-encoded — playback streams directly from the raw source blob whenever
+ * supported by the browser (or from an ephemeral lossless PCM copy for ALAC).
  */
 export async function decodeAudioForAnalysis(file: Blob): Promise<DecodedAnalysisResult> {
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -288,43 +395,36 @@ export async function decodeAudioForAnalysis(file: Blob): Promise<DecodedAnalysi
     throw new Error('Your browser does not support Web Audio decoding.');
   }
 
+  const isUnsupportedAlac = !canBrowserPlayAlac() && Boolean(await inspectMp4AlacHeader(file));
   const arrayBuffer = await file.arrayBuffer();
   const audioCtx = new AudioCtx();
-  let decoded: AudioBuffer;
   try {
-    decoded = await audioCtx.decodeAudioData(arrayBuffer);
+    if (isUnsupportedAlac) {
+      const alacResult = await decodeAlacForAnalysis(arrayBuffer, audioCtx);
+      if (alacResult) return alacResult;
+    }
+
+    let decoded: AudioBuffer;
+    try {
+      // Slice a copy so a failed native decode cannot leave the buffer detached for ALAC fallback.
+      decoded = await audioCtx.decodeAudioData(arrayBuffer.slice(0));
+    } catch (nativeErr) {
+      const alacResult = await decodeAlacForAnalysis(arrayBuffer, audioCtx);
+      if (alacResult) return alacResult;
+      throw nativeErr;
+    }
+
+    const peaks = computeWaveformPeaks(decoded, WAVEFORM_BAR_COUNT);
+    const mono16k = await resampleBufferTo16k(decoded);
+
+    return {
+      mono16k,
+      peaks,
+      duration: decoded.duration,
+      sampleRate: decoded.sampleRate,
+      channels: decoded.numberOfChannels,
+    };
   } finally {
     await audioCtx.close().catch(() => undefined);
   }
-
-  const peaks = computeWaveformPeaks(decoded, WAVEFORM_BAR_COUNT);
-  const duration = decoded.duration;
-  const sampleRate = decoded.sampleRate;
-  const channels = decoded.numberOfChannels;
-
-  let mono16k: Float32Array;
-  if (sampleRate === TARGET_SAMPLE_RATE) {
-    mono16k = mixToMono(decoded);
-  } else {
-    try {
-      const targetFrames = Math.max(1, Math.ceil(decoded.duration * TARGET_SAMPLE_RATE));
-      const offline = new OfflineAudioContext(1, targetFrames, TARGET_SAMPLE_RATE);
-      const source = offline.createBufferSource();
-      source.buffer = decoded;
-      source.connect(offline.destination);
-      source.start(0);
-      const resampled = await offline.startRendering();
-      mono16k = resampled.getChannelData(0).slice();
-    } catch {
-      mono16k = resampleLinear(mixToMono(decoded), sampleRate, TARGET_SAMPLE_RATE);
-    }
-  }
-
-  return {
-    mono16k,
-    peaks,
-    duration,
-    sampleRate,
-    channels,
-  };
 }

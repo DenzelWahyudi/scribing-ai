@@ -10,8 +10,10 @@ import {
   type StagedUpload,
 } from './components/UploadHero';
 import {
+  canBrowserPlayAlac,
   decodeAudioForAnalysis,
   inspectAudioMetadata,
+  resolvePlayableAudioBlob,
   validateAudioFile,
 } from './lib/audio';
 import {
@@ -121,6 +123,7 @@ export function App() {
   const activeJobIdRef = useRef<string | null>(null);
   const activeTrackRef = useRef<TrackRecord | null>(null);
   const jobStartedAtRef = useRef<number>(0);
+  const loadSeqRef = useRef<number>(0);
 
   useEffect(() => {
     activeTrackRef.current = activeTrack;
@@ -412,11 +415,11 @@ export function App() {
     }
   }, []);
 
-  const mountTrackBlob = useCallback((record: TrackRecord) => {
+  const mountTrackBlob = useCallback((record: TrackRecord, playbackBlob?: Blob | null) => {
     if (audioRef.current) {
       audioRef.current.pause();
     }
-    const nextUrl = URL.createObjectURL(record.blob);
+    const nextUrl = playbackBlob === null ? null : URL.createObjectURL(playbackBlob ?? record.blob);
     setActiveObjectUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return nextUrl;
@@ -431,7 +434,12 @@ export function App() {
   const runTranscriptionForTrack = useCallback(
     async (
       trackRecord: TrackRecord,
-      options: { modelId: ModelId; language: string; transcriptMode: TranscriptMode },
+      options: {
+        modelId: ModelId;
+        language: string;
+        transcriptMode: TranscriptMode;
+        mountPlayableUrl?: boolean;
+      },
     ) => {
       const worker = workerRef.current;
       if (!worker) return;
@@ -470,6 +478,14 @@ export function App() {
       try {
         const analysis = await decodeAudioForAnalysis(updatedTrack.blob);
         if (activeJobIdRef.current !== jobId) return;
+
+        if (options.mountPlayableUrl) {
+          const playableUrl = URL.createObjectURL(analysis.playableBlob ?? updatedTrack.blob);
+          setActiveObjectUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return playableUrl;
+          });
+        }
 
         const enrichedTrack: TrackRecord = {
           ...updatedTrack,
@@ -653,6 +669,7 @@ export function App() {
 
   const handleStartTranscribe = useCallback(async () => {
     if (!staged) return;
+    loadSeqRef.current += 1;
     const now = Date.now();
     const record: TrackRecord = {
       id: `trk-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -670,12 +687,14 @@ export function App() {
       updatedAt: now,
     };
 
-    mountTrackBlob(record);
+    const deferPlaybackMount = staged.metadata.format === 'M4A' && !canBrowserPlayAlac();
+    mountTrackBlob(record, deferPlaybackMount ? null : undefined);
     setStaged(null);
     await runTranscriptionForTrack(record, {
       modelId: selectedModel,
       language: selectedLanguage,
       transcriptMode,
+      mountPlayableUrl: deferPlaybackMount,
     });
   }, [
     staged,
@@ -692,17 +711,48 @@ export function App() {
       setSelectedModel(options.modelId);
       setSelectedLanguage(options.language);
       setTranscriptMode(options.transcriptMode);
-      void runTranscriptionForTrack(activeTrack, options);
+      void runTranscriptionForTrack(activeTrack, {
+        ...options,
+        mountPlayableUrl: !activeObjectUrl,
+      });
     },
-    [activeTrack, runTranscriptionForTrack],
+    [activeTrack, activeObjectUrl, runTranscriptionForTrack],
   );
 
   const handleOpenSavedTrack = useCallback(
     async (id: string) => {
+      const seq = ++loadSeqRef.current;
       const record = await getTrackFromLibrary(id);
-      if (!record) return;
+      if (!record || loadSeqRef.current !== seq) return;
       stopActiveJob();
       setTranscription(createInitialTranscriptionState());
+
+      if (record.metadata.format === 'M4A' && !canBrowserPlayAlac()) {
+        mountTrackBlob(record, null);
+        setActiveView('studio');
+        try {
+          const playableBlob = await resolvePlayableAudioBlob(record.blob);
+          if (loadSeqRef.current !== seq) return;
+          const nextUrl = URL.createObjectURL(playableBlob);
+          setActiveObjectUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return nextUrl;
+          });
+        } catch (err) {
+          if (loadSeqRef.current !== seq) return;
+          setTranscription((prev) => ({
+            ...prev,
+            phase: 'error',
+            message: 'Audio decoding failed',
+            error:
+              err instanceof Error
+                ? err.message
+                : 'This browser could not decode the saved ALAC file for playback.',
+          }));
+        }
+        return;
+      }
+
       mountTrackBlob(record);
       setActiveView('studio');
     },
@@ -723,6 +773,7 @@ export function App() {
   }, [refreshLibrary]);
 
   const handleResetToUpload = useCallback(() => {
+    loadSeqRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
     }
