@@ -74,6 +74,18 @@ interface UploadHeroProps {
   onOpenLibrary: () => void;
 }
 
+// iOS WebKit drops unrecognized extensions like .scribing from `accept` and greys them out in Files.
+function getFileInputAccept(): string | undefined {
+  if (typeof navigator === 'undefined') return FORMAT_ACCEPT_ATTR;
+  const ua = navigator.userAgent;
+  const isIOS =
+    /iP(hone|ad|od)/i.test(ua) ||
+    (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+  return isIOS ? undefined : FORMAT_ACCEPT_ATTR;
+}
+
+const FILE_INPUT_ACCEPT = getFileInputAccept();
+
 const CONFLICT_MODES: { id: ImportConflictMode; label: string; desc: string }[] = [
   {
     id: 'skip',
@@ -227,7 +239,7 @@ export function UploadHero({
             <input
               ref={inputRef}
               type="file"
-              accept={FORMAT_ACCEPT_ATTR}
+              accept={FILE_INPUT_ACCEPT}
               className="sr-only"
               onChange={(e) => {
                 handleFiles(e.target.files);
