@@ -24,6 +24,7 @@ import {
   parseScribingBundle,
   type ImportConflictMode,
 } from './lib/bundle';
+import { isDesktopDevice } from './lib/constants';
 import { stripFileExtension } from './lib/format';
 import { findActiveLineIndex } from './lib/lyrics';
 import {
@@ -86,12 +87,16 @@ function computeDownloadAggregate(files: Record<string, FileProgressItem>) {
 export function App() {
   const [activeView, setActiveView] = useState<AppView>('studio');
   const [selectedModel, setSelectedModel] = useState<ModelId>('nano');
+  const [isDesktop] = useState<boolean>(() => isDesktopDevice());
+  const [boostEnabled, setBoostEnabled] = useState<boolean>(false);
   const [selectedLanguage, setSelectedLanguage] = useState<string>('auto');
   const [transcriptMode, setTranscriptMode] = useState<TranscriptMode>('clean');
   const [highlightMode, setHighlightMode] = useState<HighlightMode>('line');
 
   const [webgpuSupported, setWebgpuSupported] = useState<boolean | null>(null);
   const [shaderF16Supported, setShaderF16Supported] = useState(false);
+
+  const effectiveBoost = isDesktop && webgpuSupported === true && boostEnabled;
 
   const [staged, setStaged] = useState<StagedUpload | null>(null);
   const [stagedImport, setStagedImport] = useState<StagedImport | null>(null);
@@ -476,6 +481,7 @@ export function App() {
       trackRecord: TrackRecord,
       options: {
         modelId: ModelId;
+        boost?: boolean;
         language: string;
         transcriptMode: TranscriptMode;
         mountPlayableUrl?: boolean;
@@ -493,6 +499,7 @@ export function App() {
       const updatedTrack: TrackRecord = {
         ...trackRecord,
         modelId: options.modelId,
+        quantization: undefined,
         language: options.language,
         transcriptMode: options.transcriptMode,
         lines: [],
@@ -549,6 +556,7 @@ export function App() {
             audioBuffer: buffer,
             duration: analysis.duration,
             modelId: options.modelId,
+            boost: Boolean(options.boost),
             language: options.language,
             transcriptMode: options.transcriptMode,
           } satisfies WorkerInMessage,
@@ -730,6 +738,7 @@ export function App() {
     setStaged(null);
     await runTranscriptionForTrack(record, {
       modelId: selectedModel,
+      boost: effectiveBoost,
       language: selectedLanguage,
       transcriptMode,
       mountPlayableUrl: deferPlaybackMount,
@@ -737,6 +746,7 @@ export function App() {
   }, [
     staged,
     selectedModel,
+    effectiveBoost,
     selectedLanguage,
     transcriptMode,
     mountTrackBlob,
@@ -744,17 +754,27 @@ export function App() {
   ]);
 
   const handleRetranscribe = useCallback(
-    (options: { modelId: ModelId; language: string; transcriptMode: TranscriptMode }) => {
+    (options: {
+      modelId: ModelId;
+      boost?: boolean;
+      language: string;
+      transcriptMode: TranscriptMode;
+    }) => {
       if (!activeTrack) return;
+      const useBoost = isDesktop && webgpuSupported === true && Boolean(options.boost);
       setSelectedModel(options.modelId);
+      if (isDesktop) {
+        setBoostEnabled(Boolean(options.boost));
+      }
       setSelectedLanguage(options.language);
       setTranscriptMode(options.transcriptMode);
       void runTranscriptionForTrack(activeTrack, {
         ...options,
+        boost: useBoost,
         mountPlayableUrl: !activePlayback,
       });
     },
-    [activeTrack, activePlayback, runTranscriptionForTrack],
+    [activeTrack, activePlayback, isDesktop, webgpuSupported, runTranscriptionForTrack],
   );
 
   const handleOpenSavedTrack = useCallback(
@@ -935,6 +955,7 @@ export function App() {
         onChangeView={setActiveView}
         libraryCount={libraryTracks.length}
         selectedModel={activeTrack ? activeTrack.modelId : selectedModel}
+        isBoosted={activeTrack ? activeTrack.quantization === 'fp32' : effectiveBoost}
         webgpuSupported={webgpuSupported}
         shaderF16Supported={shaderF16Supported}
         onResetToUpload={handleResetToUpload}
@@ -963,6 +984,9 @@ export function App() {
           <StudioView
             track={activeTrack}
             transcription={transcription}
+            isDesktop={isDesktop}
+            boostEnabled={effectiveBoost}
+            webgpuSupported={webgpuSupported}
             storageNotice={storageNotice}
             playbackError={playbackError}
             highlightMode={highlightMode}
@@ -999,6 +1023,8 @@ export function App() {
             importNotice={importNotice}
             uploadError={uploadError}
             selectedModel={selectedModel}
+            isDesktop={isDesktop}
+            boostEnabled={boostEnabled}
             selectedLanguage={selectedLanguage}
             transcriptMode={transcriptMode}
             shaderF16Supported={shaderF16Supported}
@@ -1017,6 +1043,7 @@ export function App() {
             onConfirmImport={handleConfirmImport}
             onDismissImportNotice={() => setImportNotice(null)}
             onChangeModel={setSelectedModel}
+            onChangeBoost={setBoostEnabled}
             onChangeLanguage={setSelectedLanguage}
             onChangeTranscriptMode={setTranscriptMode}
             onStartTranscribe={handleStartTranscribe}

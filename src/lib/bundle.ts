@@ -4,6 +4,7 @@ import type {
   ComputeBackend,
   LyricLine,
   ModelId,
+  ModelQuantization,
   TrackRecord,
   TranscriptMode,
 } from '../types';
@@ -19,6 +20,7 @@ const MAX_MANIFEST_BYTES = 256 * 1024 * 1024; // 256 MiB safety cap
 
 const VALID_FORMATS = new Set<AudioFormat>(['FLAC', 'MP3', 'WAV', 'M4A']);
 const VALID_MODELS = new Set<ModelId>(['nano', 'full']);
+const VALID_QUANTIZATIONS = new Set<ModelQuantization>(['fp32', 'q4f16', 'q4']);
 const VALID_MODES = new Set<TranscriptMode>(['clean', 'verbatim']);
 const VALID_BACKENDS = new Set<ComputeBackend>(['webgpu', 'wasm']);
 
@@ -33,7 +35,7 @@ interface ScribingManifestTrack {
   lines: LyricLine[];
   rawText: string;
   modelId: ModelId;
-  quantization?: 'q4f16' | 'q4';
+  quantization?: ModelQuantization;
   backend?: ComputeBackend;
   language: string;
   transcriptMode: TranscriptMode;
@@ -276,7 +278,10 @@ function validateManifestTrack(raw: unknown, index: number): ScribingManifestTra
       ? (raw.backend as ComputeBackend)
       : undefined;
   const quantization =
-    raw.quantization === 'q4f16' || raw.quantization === 'q4' ? raw.quantization : undefined;
+    typeof raw.quantization === 'string' &&
+    VALID_QUANTIZATIONS.has(raw.quantization as ModelQuantization)
+      ? (raw.quantization as ModelQuantization)
+      : undefined;
 
   return {
     id: raw.id,

@@ -8,6 +8,7 @@ export const MODEL_OPTIONS: Record<ModelId, ModelOption> = {
     shortLabel: 'Nano · 450M',
     params: '450M',
     description: 'Fast local download with native word-level timestamps. Default for desktop and mobile.',
+    estimatedSizeFP32MB: 1892,
     estimatedSizeQ4F16MB: 371,
     estimatedSizeQ4MB: 543,
   },
@@ -18,6 +19,7 @@ export const MODEL_OPTIONS: Record<ModelId, ModelOption> = {
     shortLabel: 'Full · 2B',
     params: '2B',
     description: 'Maximum multilingual accuracy on dense mixes and subtle vocals. Larger download and memory footprint.',
+    estimatedSizeFP32MB: 8658,
     estimatedSizeQ4F16MB: 1610,
     estimatedSizeQ4MB: 2280,
   },
@@ -77,3 +79,29 @@ export const EXTENSION_TO_FORMAT: Record<string, AudioFormat> = {
 export const TARGET_SAMPLE_RATE = 16000;
 export const WAVEFORM_BAR_COUNT = 160;
 export const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2];
+
+export function isDesktopDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & {
+    userAgentData?: { mobile?: boolean };
+  };
+  const ua = nav.userAgent;
+  const isIOS =
+    /iP(hone|ad|od)/i.test(ua) ||
+    (/Macintosh/i.test(ua) && nav.maxTouchPoints > 1);
+  const isMobileOrTabletUA =
+    /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(
+      ua,
+    );
+  const isMobileHint = Boolean(nav.userAgentData?.mobile);
+  if (isIOS || isMobileOrTabletUA || isMobileHint) {
+    return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const coarseOnly =
+      window.matchMedia('(pointer: coarse)').matches &&
+      !window.matchMedia('(any-pointer: fine)').matches;
+    if (coarseOnly) return false;
+  }
+  return true;
+}

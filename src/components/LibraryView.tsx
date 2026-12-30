@@ -264,6 +264,7 @@ export function LibraryView({
                 </span>
                 <span className="library-cell">
                   {MODEL_OPTIONS[track.modelId].params}
+                  {track.quantization === 'fp32' ? ' · FP32' : ''}
                 </span>
                 <span className="library-cell">{formatRelativeDate(track.updatedAt)}</span>
 

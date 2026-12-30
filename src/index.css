@@ -751,6 +751,39 @@ button:disabled {
   box-shadow: inset 0 0 0 1px rgba(255, 91, 31, 0.35);
 }
 
+.dock-boost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.dock-boost-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.dock-boost-btn.accent-active {
+  border-color: rgba(255, 91, 31, 0.42);
+  background: rgba(255, 91, 31, 0.18);
+  color: #ff8052;
+}
+
+.popover-boost-btn {
+  width: 100%;
+  justify-content: space-between;
+}
+
 .dock-select {
   appearance: none;
   -webkit-appearance: none;
@@ -1962,7 +1995,7 @@ button:disabled {
 
 .library-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 84px 92px 96px 104px 128px;
+  grid-template-columns: 28px minmax(0, 1fr) 84px 92px 112px 104px 128px;
   align-items: center;
   gap: 14px;
   padding: 14px 18px;

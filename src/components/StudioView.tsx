@@ -5,6 +5,7 @@ import {
   Plus,
   RefreshCw,
   X,
+  Zap,
 } from 'lucide-react';
 import { downloadScribingBundle } from '../lib/bundle';
 import { MODEL_ORDER, MODEL_OPTIONS, SUPPORTED_LANGUAGES } from '../lib/constants';
@@ -24,6 +25,9 @@ import type {
 interface StudioViewProps {
   track: TrackRecord;
   transcription: TranscriptionState;
+  isDesktop: boolean;
+  boostEnabled: boolean;
+  webgpuSupported: boolean | null;
   storageNotice: string | null;
   playbackError: string | null;
   highlightMode: HighlightMode;
@@ -46,6 +50,7 @@ interface StudioViewProps {
   onChangePlaybackRate: (rate: number) => void;
   onRetranscribe: (options: {
     modelId: ModelId;
+    boost?: boolean;
     language: string;
     transcriptMode: TranscriptMode;
   }) => void;
@@ -63,6 +68,9 @@ const EXPORT_FORMATS: { id: ExportFormat; label: string; desc: string }[] = [
 export function StudioView({
   track,
   transcription,
+  isDesktop,
+  boostEnabled,
+  webgpuSupported,
   storageNotice,
   playbackError,
   highlightMode,
@@ -91,6 +99,9 @@ export function StudioView({
   const [exportError, setExportError] = useState<string | null>(null);
   const [retranscribeOpen, setRetranscribeOpen] = useState(false);
   const [retryModel, setRetryModel] = useState<ModelId>(track.modelId);
+  const [retryBoost, setRetryBoost] = useState<boolean>(
+    isDesktop && webgpuSupported === true && track.quantization === 'fp32',
+  );
   const [retryLanguage, setRetryLanguage] = useState<string>(track.language);
   const [retryMode, setRetryMode] = useState<TranscriptMode>(track.transcriptMode);
   const [autoScrollPaused, setAutoScrollPaused] = useState(false);
@@ -166,6 +177,14 @@ export function StudioView({
             )}
             <span className="chip tabular">{formatBytes(track.metadata.fileSize)}</span>
             <span className="chip">{MODEL_OPTIONS[track.modelId].shortLabel}</span>
+            {track.quantization === 'fp32' && (
+              <span
+                className="chip chip-accent"
+                title="Transcribed with full-precision FP32 weights"
+              >
+                Boost · FP32
+              </span>
+            )}
             <span className="chip">{getLanguageLabel(track.language)}</span>
             {track.transcriptionMs && !isWorking && (
               <span className="chip tabular">
@@ -183,6 +202,9 @@ export function StudioView({
               disabled={isWorking}
               onClick={() => {
                 setRetryModel(track.modelId);
+                setRetryBoost(
+                  isDesktop && webgpuSupported === true && track.quantization === 'fp32',
+                );
                 setRetryLanguage(track.language);
                 setRetryMode(track.transcriptMode);
                 setRetranscribeOpen((prev) => !prev);
@@ -211,6 +233,51 @@ export function StudioView({
                     ))}
                   </div>
                 </div>
+
+                {isDesktop && (
+                  <div>
+                    <span className="popover-field-label">Precision</span>
+                    <button
+                      type="button"
+                      className={`dock-boost-btn popover-boost-btn ${
+                        retryBoost && webgpuSupported === true ? 'accent-active' : ''
+                      }`}
+                      aria-pressed={retryBoost && webgpuSupported === true}
+                      disabled={webgpuSupported !== true}
+                      title={
+                        webgpuSupported === false
+                          ? 'Boost (FP32) requires WebGPU'
+                          : webgpuSupported === null
+                            ? 'Checking WebGPU support…'
+                            : `Use full-precision FP32 weights (${
+                                retryModel === 'full' ? '~8.66 GB' : '~1.89 GB'
+                              })`
+                      }
+                      onClick={() => setRetryBoost((prev) => !prev)}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Zap size={13} />
+                        Boost · FP32
+                      </span>
+                      <span className="mono" style={{ fontSize: 11 }}>
+                        {retryBoost && webgpuSupported === true ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                    {retryBoost && webgpuSupported === true && (
+                      <div
+                        className="dock-note-warn"
+                        style={{ fontSize: 11, marginTop: 6 }}
+                      >
+                        <AlertTriangle size={12} />
+                        <span>
+                          {retryModel === 'full'
+                            ? '~8.66 GB FP32 — may exceed browser RAM/VRAM limits'
+                            : '~1.89 GB FP32 — higher RAM/VRAM usage'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div>
                   <span className="popover-field-label">Language</span>
@@ -260,6 +327,7 @@ export function StudioView({
                     setRetranscribeOpen(false);
                     onRetranscribe({
                       modelId: retryModel,
+                      boost: isDesktop && webgpuSupported === true && retryBoost,
                       language: retryLanguage,
                       transcriptMode: retryMode,
                     });
@@ -461,6 +529,7 @@ export function StudioView({
             onClick={() =>
               onRetranscribe({
                 modelId: track.modelId,
+                boost: boostEnabled,
                 language: track.language,
                 transcriptMode: track.transcriptMode,
               })

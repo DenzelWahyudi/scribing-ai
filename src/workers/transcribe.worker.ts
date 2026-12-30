@@ -6,6 +6,7 @@ import { createChunkWords, groupWordsIntoLyricLines } from '../lib/lyrics';
 import type {
   ComputeBackend,
   ModelId,
+  ModelQuantization,
   TranscriptMode,
   WordTimestamp,
   WorkerInMessage,
@@ -66,7 +67,7 @@ interface LoadedSession {
   key: string;
   modelId: ModelId;
   backend: ComputeBackend;
-  quantization: 'q4f16' | 'q4';
+  quantization: ModelQuantization;
   pipe: AsrPipelineLike;
 }
 
@@ -126,16 +127,20 @@ async function disposeCachedSession() {
 
 interface BackendCandidate {
   backend: ComputeBackend;
-  quantization: 'q4f16' | 'q4';
+  quantization: ModelQuantization;
 }
 
 function buildCandidates(
   webgpuSupported: boolean,
   shaderF16Supported: boolean,
   preferredBackend?: ComputeBackend,
+  boost?: boolean,
 ): BackendCandidate[] {
   const candidates: BackendCandidate[] = [];
   if (webgpuSupported && preferredBackend !== 'wasm') {
+    if (boost) {
+      candidates.push({ backend: 'webgpu', quantization: 'fp32' });
+    }
     if (shaderF16Supported) {
       candidates.push({ backend: 'webgpu', quantization: 'q4f16' });
     }
@@ -201,13 +206,18 @@ async function loadPipeline(
 }
 
 async function runTranscription(msg: Extract<WorkerInMessage, { type: 'transcribe' }>) {
-  const { jobId, audioBuffer, modelId, language, transcriptMode, preferredBackend } = msg;
+  const { jobId, audioBuffer, modelId, boost, language, transcriptMode, preferredBackend } = msg;
   const startedAt = performance.now();
   const audio = new Float32Array(audioBuffer);
   const langParam = language === 'auto' ? null : language;
 
   const probe = await probeWebGpu();
-  const candidates = buildCandidates(probe.webgpuSupported, probe.shaderF16Supported, preferredBackend);
+  const candidates = buildCandidates(
+    probe.webgpuSupported,
+    probe.shaderF16Supported,
+    preferredBackend,
+    boost,
+  );
 
   let lastError: unknown = null;
   let fallbackNotice: string | undefined;

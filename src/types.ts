@@ -1,5 +1,7 @@
 export type ModelId = 'nano' | 'full';
 
+export type ModelQuantization = 'fp32' | 'q4f16' | 'q4';
+
 export type TranscriptMode = 'clean' | 'verbatim';
 
 export type HighlightMode = 'line' | 'word';
@@ -17,6 +19,7 @@ export interface ModelOption {
   shortLabel: string;
   params: string;
   description: string;
+  estimatedSizeFP32MB: number;
   estimatedSizeQ4F16MB: number;
   estimatedSizeQ4MB: number;
 }
@@ -65,7 +68,7 @@ export interface TrackRecord {
   lines: LyricLine[];
   rawText: string;
   modelId: ModelId;
-  quantization?: 'q4f16' | 'q4';
+  quantization?: ModelQuantization;
   backend?: ComputeBackend;
   language: string;
   transcriptMode: TranscriptMode;
@@ -82,6 +85,7 @@ export interface TrackSummary {
   lineCount: number;
   wordCount: number;
   modelId: ModelId;
+  quantization?: ModelQuantization;
   backend?: ComputeBackend;
   language: string;
   transcriptMode: TranscriptMode;
@@ -111,7 +115,7 @@ export interface TranscriptionState {
   phase: TranscriptionPhase;
   message: string;
   backend?: ComputeBackend;
-  quantization?: 'q4f16' | 'q4';
+  quantization?: ModelQuantization;
   modelId?: ModelId;
   files: Record<string, FileProgressItem>;
   overallDownloadProgress: number;
@@ -131,6 +135,7 @@ export type WorkerInMessage =
       audioBuffer: ArrayBuffer; // Float32Array 16kHz mono PCM
       duration: number;
       modelId: ModelId;
+      boost?: boolean;
       language: string; // 'auto' or ISO code
       transcriptMode: TranscriptMode;
       preferredBackend?: ComputeBackend;
@@ -156,7 +161,7 @@ export type WorkerOutMessage =
       phase: 'loading-model' | 'transcribing';
       message: string;
       backend: ComputeBackend;
-      quantization: 'q4f16' | 'q4';
+      quantization: ModelQuantization;
       fallbackNotice?: string;
     }
   | {
@@ -182,7 +187,7 @@ export type WorkerOutMessage =
       lines: LyricLine[];
       rawText: string;
       backend: ComputeBackend;
-      quantization: 'q4f16' | 'q4';
+      quantization: ModelQuantization;
       transcriptionMs: number;
     }
   | {

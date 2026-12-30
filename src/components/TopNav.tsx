@@ -6,6 +6,7 @@ interface TopNavProps {
   onChangeView: (view: AppView) => void;
   libraryCount: number;
   selectedModel: ModelId;
+  isBoosted: boolean;
   webgpuSupported: boolean | null;
   shaderF16Supported: boolean;
   onResetToUpload: () => void;
@@ -16,11 +17,13 @@ export function TopNav({
   onChangeView,
   libraryCount,
   selectedModel,
+  isBoosted,
   webgpuSupported,
   shaderF16Supported,
   onResetToUpload,
 }: TopNavProps) {
   const model = MODEL_OPTIONS[selectedModel];
+  const modelLabel = isBoosted ? `${model.shortLabel} · FP32` : model.shortLabel;
   const runtimeLabel =
     webgpuSupported === null
       ? 'Probing…'
@@ -72,8 +75,11 @@ export function TopNav({
         </nav>
 
         <div className="nav-status-cluster">
-          <span className="status-chip status-chip-model" title={model.label}>
-            {model.shortLabel}
+          <span
+            className="status-chip status-chip-model"
+            title={isBoosted ? `${model.label} (Boost · FP32)` : model.label}
+          >
+            {modelLabel}
           </span>
           <span
             className="status-chip"

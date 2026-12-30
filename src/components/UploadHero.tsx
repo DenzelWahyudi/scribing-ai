@@ -8,6 +8,7 @@ import {
   Play,
   Upload,
   X,
+  Zap,
 } from 'lucide-react';
 import type { ImportConflictMode, ParsedScribingBundle } from '../lib/bundle';
 import {
@@ -55,6 +56,8 @@ interface UploadHeroProps {
   importNotice: ImportNotice | null;
   uploadError: string | null;
   selectedModel: ModelId;
+  isDesktop: boolean;
+  boostEnabled: boolean;
   selectedLanguage: string;
   transcriptMode: TranscriptMode;
   shaderF16Supported: boolean;
@@ -67,6 +70,7 @@ interface UploadHeroProps {
   onConfirmImport: () => void;
   onDismissImportNotice: () => void;
   onChangeModel: (modelId: ModelId) => void;
+  onChangeBoost: (enabled: boolean) => void;
   onChangeLanguage: (language: string) => void;
   onChangeTranscriptMode: (mode: TranscriptMode) => void;
   onStartTranscribe: () => void;
@@ -112,6 +116,8 @@ export function UploadHero({
   importNotice,
   uploadError,
   selectedModel,
+  isDesktop,
+  boostEnabled,
   selectedLanguage,
   transcriptMode,
   shaderF16Supported,
@@ -124,6 +130,7 @@ export function UploadHero({
   onConfirmImport,
   onDismissImportNotice,
   onChangeModel,
+  onChangeBoost,
   onChangeLanguage,
   onChangeTranscriptMode,
   onStartTranscribe,
@@ -134,10 +141,14 @@ export function UploadHero({
   const [dragging, setDragging] = useState(false);
 
   const modelOption = MODEL_OPTIONS[selectedModel];
-  const usesQ4F16 = Boolean(webgpuSupported && shaderF16Supported);
-  const estimatedMB = usesQ4F16
-    ? modelOption.estimatedSizeQ4F16MB
-    : modelOption.estimatedSizeQ4MB;
+  const usesFP32 = isDesktop && webgpuSupported === true && boostEnabled;
+  const usesQ4F16 = !usesFP32 && Boolean(webgpuSupported && shaderF16Supported);
+  const estimatedMB = usesFP32
+    ? modelOption.estimatedSizeFP32MB
+    : usesQ4F16
+      ? modelOption.estimatedSizeQ4F16MB
+      : modelOption.estimatedSizeQ4MB;
+  const activeDtypeLabel = usesFP32 ? 'fp32' : usesQ4F16 ? 'q4f16' : 'q4';
   const estLabel =
     estimatedMB >= 1000
       ? `~${(estimatedMB / 1000).toFixed(2)} GB`
@@ -529,6 +540,28 @@ export function UploadHero({
                       })}
                     </div>
 
+                    {isDesktop && (
+                      <button
+                        type="button"
+                        className={`dock-boost-btn ${usesFP32 ? 'accent-active' : ''}`}
+                        aria-pressed={usesFP32}
+                        disabled={webgpuSupported !== true}
+                        onClick={() => onChangeBoost(!boostEnabled)}
+                        title={
+                          webgpuSupported === false
+                            ? 'Boost (FP32) requires WebGPU'
+                            : webgpuSupported === null
+                              ? 'Checking WebGPU support…'
+                              : `Boost uses full-precision FP32 weights (${
+                                  selectedModel === 'full' ? '~8.66 GB' : '~1.89 GB'
+                                }) on WebGPU`
+                        }
+                      >
+                        <Zap size={13} />
+                        Boost
+                      </button>
+                    )}
+
                     <select
                       className="dock-select"
                       aria-label="Transcription language"
@@ -582,14 +615,27 @@ export function UploadHero({
 
                 <div className="dock-note-row">
                   <span className="mono" style={{ fontSize: 11 }}>
-                    {modelOption.label} · {estLabel}{' '}
-                    {usesQ4F16 ? 'q4f16' : 'q4'} cached locally after first load
+                    {modelOption.label}
+                    {usesFP32 ? ' (Boost)' : ''} · {estLabel} {activeDtypeLabel} cached
+                    locally after first load
                   </span>
-                  {selectedModel === 'full' && (
+                  {usesFP32 && selectedModel === 'full' ? (
                     <span className="dock-note-warn">
                       <AlertTriangle size={13} />
-                      Large model — higher RAM/GPU usage on mobile
+                      ~8.66 GB FP32 — may exceed browser RAM, VRAM, or cache limits
                     </span>
+                  ) : usesFP32 ? (
+                    <span className="dock-note-warn">
+                      <AlertTriangle size={13} />
+                      Full-precision FP32 — higher RAM/VRAM usage (desktop WebGPU)
+                    </span>
+                  ) : (
+                    selectedModel === 'full' && (
+                      <span className="dock-note-warn">
+                        <AlertTriangle size={13} />
+                        Large model — higher RAM/GPU usage on mobile
+                      </span>
+                    )
                   )}
                 </div>
               </>

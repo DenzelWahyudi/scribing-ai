@@ -33,6 +33,7 @@ function toSummary(record: TrackRecord): TrackSummary {
     lineCount: record.lines.length,
     wordCount: countTotalWords(record.lines),
     modelId: record.modelId,
+    quantization: record.quantization,
     backend: record.backend,
     language: record.language,
     transcriptMode: record.transcriptMode,

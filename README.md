@@ -8,8 +8,9 @@ No backend server or audio uploads are required.
 
 - **100% client-side transcription**: Runs ONNX conversions of Cohere Transcribe 2 in a dedicated Web Worker using `@huggingface/transformers` (Transformers.js v4).
 - **Selectable models on desktop and mobile**:
-  - **Cohere Transcribe 2 Nano** (`450M`, default) — `onnx-community/cohere-transcribe-2.0-nano-ONNX` (~371 MB `q4f16` / ~543 MB `q4`).
-  - **Cohere Transcribe 2** (`2B`) — `onnx-community/cohere-transcribe-2.0-ONNX` (~1.61 GB `q4f16` / ~2.28 GB `q4`).
+  - **Cohere Transcribe 2 Nano** (`450M`, default) — `onnx-community/cohere-transcribe-2.0-nano-ONNX` (~371 MB `q4f16` / ~543 MB `q4`, or ~1.89 GB `fp32` with desktop **Boost**).
+  - **Cohere Transcribe 2** (`2B`) — `onnx-community/cohere-transcribe-2.0-ONNX` (~1.61 GB `q4f16` / ~2.28 GB `q4`, or ~8.66 GB `fp32` with desktop **Boost**).
+- **Desktop Boost (`fp32`) mode**: Desktop browsers with WebGPU can toggle **Boost** in Studio or Re-transcribe to prioritize full-precision `fp32` weights (hidden on mobile/tablets). If `fp32` loading or inference fails, the worker falls back to quantized weights with a notice.
 - **Supported formats**: `FLAC`, `WAV`, `MP3`, and `M4A`.
 - **Uncompressed source playback**: Plays the uploaded `File`/`Blob` directly via `URL.createObjectURL(blob)` with no re-encoding or compression. A separate read-only 16 kHz mono copy is decoded solely for waveform peaks and transcription.
 - **Synced lyrics & karaoke toggle**:
@@ -27,7 +28,7 @@ No backend server or audio uploads are required.
 
 - **In memory (RAM / GPU VRAM)**: Only one initialized model session is kept loaded inside the worker (`cachedSession`). Transcribing another song with the same model/settings skips downloading and session initialization. Switching models (e.g., Nano ↔ Full 2B) or triggering a backend fallback disposes the previous session before loading the next one.
 - **On disk (Browser Cache Storage)**: `env.useBrowserCache = true` keeps downloaded weights cached across refreshes until the browser evicts storage.
-- **Backend selection**: Automatically prefers `webgpu` with `q4f16` when `shader-f16` is available, falling back to `webgpu` `q4`, then `wasm` `q4` if initialization or inference fails.
+- **Backend selection**: Automatically prefers `webgpu` with `q4f16` when `shader-f16` is available, falling back to `webgpu` `q4`, then `wasm` `q4` if initialization or inference fails. When desktop **Boost** is enabled on WebGPU, `webgpu` `fp32` is tried first before falling back through `q4f16` → `q4` → `wasm` `q4`.
 
 ## Portable Backup Format (`.scribing`)
 
